@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in curl callbacks (write, read, xferinfo, progress; curl_exec and curl_multi_exec) runs inline
+request: I/O in curl callbacks (write, read, xferinfo, progress; curl_exec and curl_multi_exec) runs inline
 --EXTENSIONS--
 phasync
 --SKIPIF--

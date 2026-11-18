@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a header_register_callback() callback runs inline
+request: I/O in a header_register_callback() callback runs inline
 --EXTENSIONS--
 phasync
 --FILE--

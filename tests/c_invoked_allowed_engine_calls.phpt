@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in methods the engine calls (Iterator, IteratorAggregate, ArrayAccess, __toString, __clone, __call, Countable) suspends
+request: I/O in methods the engine calls (Iterator, IteratorAggregate, ArrayAccess, __toString, __clone, __call, Countable) suspends
 --EXTENSIONS--
 phasync
 --FILE--

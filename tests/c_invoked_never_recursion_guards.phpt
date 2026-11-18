@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in jsonSerialize() and __debugInfo() runs inline (recursion guards are process-wide state)
+request: I/O in jsonSerialize() and __debugInfo() runs inline (recursion guards are process-wide state)
 --EXTENSIONS--
 phasync
 --FILE--

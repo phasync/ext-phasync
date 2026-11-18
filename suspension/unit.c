@@ -11,8 +11,6 @@
 #include "pool.c"
 #include "coroutine.c"
 
-bool phasync_sc_own;
-
 zend_function **phasync_header_cb_slot(void)
 {
 	return &PHASYNC_G(header_cb);

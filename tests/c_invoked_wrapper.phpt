@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a stream wrapper method other than stream_open/read/write runs inline (#107)
+request: I/O in a stream wrapper method other than stream_open/read/write runs inline (#107)
 --EXTENSIONS--
 phasync
 --FILE--

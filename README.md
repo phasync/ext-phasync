@@ -106,7 +106,7 @@ It builds for PHP 8.3 to 8.5, on Linux and macOS. `phasync_arginfo.h` is maintai
 
 ## Install
 
-**PIE** builds the extension and enables it in `php.ini`, for every SAPI:
+**PIE** installs the extension and enables it in `php.ini`, for every SAPI (a prebuilt binary from the release for PHP 8.3–8.5 NTS on Linux x86_64/arm64 glibc/musl and macOS arm64/x86_64, built from source otherwise):
 
 ```sh
 pie install phasync/ext-phasync
@@ -140,17 +140,6 @@ final class Suspension extends \Exception {
     public function resume(): mixed;                           // as Fiber::resume()
     public function throw(\Throwable $exception): mixed;       // cancel the blocking call
 }
-
-function sapi(
-    \Closure $code,             // one request; its return value is returned
-    object   $sapi,             // where its response goes: name(), write(), send_headers(), ...
-): mixed;
-
-function run_next(string $script): void;   // CLI: run $script once more as a fresh request when this one ends
-
-function dup2(mixed $stream, int $fd): void;   // as dup2(2): $fd stays open across requests (run_next()), owned by no PHP resource
-
-function memo_stats(): array;   // the memo's counters: hits, stored, evicted, bytes, graveyard_bytes, ...
 ```
 
 ```php
@@ -419,155 +408,6 @@ a core `Scope` class, phasync yields to it instead of activating its own copy; `
 ("bundled ext-scope", "provided by the scope extension", or "provided by PHP"). Nothing else in phasync
 depends on which one is active.
 
-### One request per coroutine: `sapi()`
-
-`sapi($code, $sapi)` is the SAPI-facing side of a web server written in PHP: it runs `$code` (a
-`\Closure`; a file path is not accepted) as a request. While it runs, and in every fiber started
-inside it, `echo`, output buffering, `header()`, `headers_list()`, `http_response_code()`,
-`setcookie()`, `php://input`, `request_parse_body()` and the session are that request's own, so many
-requests interleave in one worker. A request's session is written and closed the way RSHUTDOWN
-would when it returns or throws; two requests on the same session id serialise on the files
-handler's lock cooperatively instead of blocking the worker. A userland session handler may
-suspend too. Concurrent requests that use sessions need `sapi()` (Swerve uses it): outside it,
-ext/session's state belongs to the whole process, whether or not the handler suspends. Nothing else is isolated: statics,
-declarations, other globals, shutdown functions and error handlers are the worker's.
-
-A request starts as it does under php-fpm: before `$code` runs, PHP's own request startup creates
-`$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`, `$_SERVER` and `$_REQUEST` from what `request_info()`
-returns, with `variables_order`, `request_order`, `max_input_vars`, `post_max_size`,
-`enable_post_data_reading` and the upload limits applied and their warnings reported as
-"PHP Request Startup". A form POST's body is read before `$code` starts (up to `post_max_size`), so
-parsing it never waits for the client. `filter_input()` sees the request's own input. The
-superglobals are written into the current Scope (ext-scope keeps them per Scope), so a host runs each
-`sapi()` call in its own Scope to keep them apart; the output, headers, body and session are the
-request's own either way. `$_SESSION` follows the installed request the way ext/session keeps it in
-step with `session_start()`.
-
-What leaves the request goes to `$sapi` as a SAPI would receive it:
-
-| Method | |
-|---|---|
-| `name(): string` | required; what `PHP_SAPI` and `php_sapi_name()` report inside the request |
-| `write(string $data): bool` | required; the response body, piece by piece; `false`: the client is gone |
-| `send_headers(int $status, ?string $statusLine, array $headers): void` | required; once, before the first output |
-| `read(int $length): string` | the request body, `''` at its end |
-| `request_info(): array` | `method`, `content_type`, `content_length`, `query_string`, `request_uri`, `cookie` (the raw `Cookie` header), `server` (the `$_SERVER` entries, beyond PHP's own) |
-| `flush()`, `connection_aborted(): bool` | `flush()` and the client's departure |
-
-`exit()` is not intercepted: it ends the script as under any SAPI, after the request's output has
-reached `$sapi`. `write()` and `read()` may wait for the client, suspending the request. `write()`
-returning `false` means the client is gone: `connection_aborted()` turns true and later output is
-discarded; with `ignore_user_abort()` off (the default), the request stops right there -- no catch,
-no finally, like `exit()` -- and `sapi()` returns `null` to its caller, which continues; other
-requests running concurrently in the same worker (each `sapi()` call is its own coroutine) are
-unaffected. Nesting throws. The full contract is the docblock in [`phasync.stub.php`](phasync.stub.php).
-
-### Keywords: `run`, `begin`, `finish`
-
-With `phasync.keywords=1` (`php.ini` or `-d`, not at run time) three words become structured-concurrency
-syntax for phasync:
-
-```php
-$r = run function () { ... };      // \phasync::run(function () { ... })
-$f = begin fetch($url);            // \phasync::go(fetch(...), $url)
-$f = begin fn() => work($m);       // \phasync::go(fn() => work($m))
-$body = finish $f;                 // \phasync::await($f)
-```
-
-`run` and `begin` take a closure literal or a call; in a call, the last call of the chain runs in the
-coroutine, and its callee and arguments are evaluated where the keyword is (`begin $a->b()->c()` calls
-`$a->b()` right away). `finish` binds like `clone`. The words are contextual: each is a keyword only
-where PHP gives a syntax error today (`run(...)`, `Foo::begin`, `$o->finish`, a constant or a label
-named so are untouched), so turning it on changes no working code.
-
-The extension rewrites the tokens before the compiler, beneath opcache, so cached scripts cost
-nothing more; the setting is part of opcache's system id. Line numbers stay. Static analysers, IDEs
-and `nikic/php-parser` don't know the syntax. `vendor/bin/phasync` turns it on.
-
-### Fresh request, same process: `run_next()`
-
-`run_next($script)` makes the CLI process, once the current script has ended, run `$script` as a new
-request in the same process: shutdown functions, destructors and output buffers of the first run
-finish, then statics, globals, declarations, constants, ini values, handlers and output buffers start
-over as in the first request, as under FPM. The opcache stays warm; no fork, no workers. A run that
-calls `run_next()` again is followed by another, so a script can restart itself for as long as it
-wants; the recording is used once. Whatever ended a run (`exit()`, a fatal error, an uncaught
-exception), the next run still happens, and the process exits with the last run's status.
-
-The working directory, umask, signal mask and `alarm()` are put back to what the process started
-with. `STDIN`, `STDOUT` and `STDERR` are defined again; descriptors 0-2 and every inherited descriptor
-stay open, so a socket passed as fd 3 can be served across runs: set `stream_set_read_buffer($s, 0)`
-to read exactly what is consumed, since a stream's read buffer is lost with its request. Resource
-limits are not reset, and a `fork()`ed child that ends does not run the next request. `$script` must be
-readable when called (a `ValueError` otherwise), and the SAPI must be the CLI (an `Error`).
-
-`dup2($stream, $fd)` puts `$stream`'s descriptor on `$fd` (as `dup2(2)`), owned by no PHP resource
-afterwards, so it survives request shutdown and is there in every later `run_next()` run — the way a
-`pcntl_fork()`ed worker keeps a channel to its parent on a fixed descriptor across restarts.
-
-### Memo: `json_decode()`, `unserialize()`, `file_get_contents()`, `scandir()`, `glob()` across requests
-
-With `phasync.memo_memory` (`PHP_INI_SYSTEM`, default `16M`; `0` turns it off), the
-process remembers results, so a later request, in the same `run_next()` run or a later one, gets
-them without the work:
-
-- `json_decode($json, true)` and `json_decode($json)`, default depth and flags, keyed by the text;
-- `unserialize($data)` (no options, or `allowed_classes` alone) when the result holds no references
-  and no objects but `stdClass`, each once; with `allowed_classes`, only object-free results;
-- `file_get_contents($path)` of a regular file up to 4 MB, whole or from an offset and/or for a
-  length, checked by a `stat()` each call (device, inode, size, mtime, ctime), so a changed file is
-  read again;
-- `scandir()` and `glob()` (wildcards in the last path component only), keyed by the listed
-  directory's stat; never on kernel file systems (`/proc`).
-
-Something is stored the second time the process produces it, and only from a call that raised no
-error, warning or deprecation, so a hit behaves as the native call did. A `json_decode()` or `unserialize()`
-that took less than `phasync.memo_min_ns` (default 500) is not stored: decoding again costs no more. Entries live in persistent
-memory as immutable values, laid out as opcache lays out literal arrays: a hit costs nothing, and
-PHP copies the value when it is written to. An object-mode result is handed out as new `stdClass`
-instances each time, sharing every table and string that holds no object.
-
-Least recently used entries go past `phasync.memo_memory`, counted in the bytes the entries take.
-A request may still use an evicted value, so it is freed when the request ends. Within one request
-that never ends (a Swerve async worker), evicted entries are kept up to `phasync.memo_memory` more;
-past that, nothing new is stored until a request ends. The memo never takes more than twice
-`phasync.memo_memory`. `memo_stats()` reports it.
-
-### Stat cache: `file_exists()`, `is_file()`, `filemtime()`, ... without a syscall (Linux)
-
-With `phasync.stat_cache=1` (`PHP_INI_SYSTEM`; default `0`), `file_exists()`, `is_file()`,
-`is_dir()`, `is_link()`, `is_readable()`, `is_writable()`, `is_executable()`, `filemtime()`,
-`filesize()`, `filectime()`, `fileperms()`, `fileinode()`, `fileowner()`, `filegroup()`,
-`filetype()`, `stat()`, `lstat()` and a failing `realpath()` answer absolute plain-file paths from
-remembered results, kept valid by inotify watches on the directories they lie in (and every one
-above); a change, by this process or another, is seen by the next call. Results are PHP's own,
-warnings and `open_basedir` included. Network and FUSE file systems, symlinked directories and
-relative paths are never cached. At most `phasync.stat_cache_watches` (default `4096`) directories
-are watched; past that, everything starts over. The memo's keys use the same results.
-`stat_cache_stats()` reports it; [docs/stat-cache.md](docs/stat-cache.md) has the design.
-
-### Young objects skip the cycle collector: `phasync.gc_grace`
-
-`phasync.gc_grace` (milliseconds, `php.ini` or `-d`, default `0` = off) makes
-`gc_collect_cycles()` skip the properties of objects younger than that: data a
-request just built is almost always still in use, and walking it costs the
-collection most of its time. Hiding an object's children can only make things
-look alive, so nothing live is freed; an object hidden while young is put back in
-the root buffer once it is old, so its garbage is still collected then. Age is
-counted per request (each `run_next()` run starts over), and collections in the
-request's shutdown hide nothing. The trade: cyclic garbage lives up to the grace
-period longer. It helps when collections run while a lot of young data is live:
-many concurrent requests suspended in one worker (the event loop collects at idle
-moments and every 0.5 s while busy), or a large request that triggers collections
-itself. With `0`, nothing is installed. `phasync\ext\gc_grace_stats()`
-returns the request's counters.
-
-Measured (2026-10-29, one process, phasync's loop; each request builds 20,000
-objects and waits on I/O twice): when the request's objects form cycles,
-`gc_grace=100` saves 12% CPU per request at 50 concurrent requests and 4% at 10, for
-45-70% more peak memory, since cyclic garbage waits out the grace period; when they
-don't, it changes nothing at 1, 10 or 50. That is why it is off by default.
-
 ### Preemption: `Suspension::setPreemptInterval()`
 
 `Suspension::setPreemptInterval($seconds)` suspends a managed fiber that has run
@@ -626,6 +466,8 @@ run synchronously (ext/openssl calls the socket layer directly there); the
 handshake itself cooperates.
 
 Linux (epoll, eventfd) and macOS (kqueue); POSIX threads.
+
+The request side of a web server written in PHP (`sapi()`, `run_next()`, `include_global()`, the memo, the stat cache, the GC grace) lives in [ext-swerve](https://github.com/phasync/ext-swerve), which loads after this extension. Until 2.0.9 it was part of it.
 
 ## License
 

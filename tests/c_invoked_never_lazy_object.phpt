@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a lazy object initializer runs inline
+request: I/O in a lazy object initializer runs inline
 --EXTENSIONS--
 phasync
 --SKIPIF--

@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in curl callbacks (CURLOPT_DEBUGFUNCTION, PHP 8.4+) runs inline
+request: I/O in curl callbacks (CURLOPT_DEBUGFUNCTION, PHP 8.4+) runs inline
 --EXTENSIONS--
 phasync
 --SKIPIF--

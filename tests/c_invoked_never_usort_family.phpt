@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a comparator of the usort family runs inline (BG(user_compare_fci) is global)
+request: I/O in a comparator of the usort family runs inline (BG(user_compare_fci) is global)
 --EXTENSIONS--
 phasync
 --FILE--

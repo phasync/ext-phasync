@@ -1,5 +1,5 @@
 --TEST--
-sapi(): with an execute_ex override loaded (pcov), ordinary nested calls still suspend and the never-list still runs inline (#2)
+request: with an execute_ex override loaded (pcov), ordinary nested calls still suspend and the never-list still runs inline (#2)
 --EXTENSIONS--
 phasync
 pcov

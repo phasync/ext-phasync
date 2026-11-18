@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in the error handler of a #[\Deprecated] function runs inline
+request: I/O in the error handler of a #[\Deprecated] function runs inline
 --EXTENSIONS--
 phasync
 --SKIPIF--

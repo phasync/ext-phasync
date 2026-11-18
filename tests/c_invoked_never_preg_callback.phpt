@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a preg_replace_callback()/preg_replace_callback_array() callback runs inline (ext/pcre's mdata_used is process-wide, not per call)
+request: I/O in a preg_replace_callback()/preg_replace_callback_array() callback runs inline (ext/pcre's mdata_used is process-wide, not per call)
 --EXTENSIONS--
 phasync
 --FILE--

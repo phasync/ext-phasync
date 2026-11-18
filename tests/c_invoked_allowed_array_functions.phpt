@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in callbacks of array_map(), array_filter(), array_walk(), array_reduce() and iterator_*() suspends
+request: I/O in callbacks of array_map(), array_filter(), array_walk(), array_reduce() and iterator_*() suspends
 --EXTENSIONS--
 phasync
 --FILE--

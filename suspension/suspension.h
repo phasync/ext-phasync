@@ -19,16 +19,11 @@ PHASYNC_SUSP_API void phasync_susp_post_deactivate(void);
 PHASYNC_SUSP_API void phasync_susp_info(void);
 ZEND_FUNCTION(phasync_ext_io_stats);   /* phasync\ext\io_stats(), in the module's function list */
 
-/* For sapi(): a stream's fd; an internal function by name; the registered header
- * callback, which sapi() keeps per request; ext/session's globals (NULL without it). */
+/* A stream's fd; an internal function by name. */
 PHASYNC_SUSP_API php_socket_t phasync_stream_fd(php_stream *stream);
 PHASYNC_SUSP_API zend_internal_function *phasync_find_ifunc(const char *name, size_t len);
-PHASYNC_SUSP_API zend_function **phasync_header_cb_slot(void);
-#ifdef PHASYNC_HAVE_SESSION
-PHASYNC_SUSP_API extern php_ps_globals *phasync_ps;
-#endif
-
-/* For the stat cache: this process mutated the file system; the next lookup drains inotify. */
-PHASYNC_SUSP_API extern bool phasync_sc_own;
+/* The one exported symbol: the registered header callback's slot, which ext-swerve's sapi() keeps per
+ * request (it finds it with dlsym() on this module's handle). */
+__attribute__((visibility("default"))) zend_function **phasync_header_cb_slot(void);
 
 #endif /* PHASYNC_SUSPENSION_H */

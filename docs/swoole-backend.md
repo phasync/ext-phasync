@@ -91,7 +91,7 @@ The PoC has these limits:
 
 ## Expected deviations from ext-phasync-backed phasync
 
-- No preemption, `Suspension`, `sapi()` or `run_next()`: those are ext-phasync's own loop.
+- No preemption, `Suspension`, `sapi()` or `run_next()` (ext-swerve): those sit on ext-phasync's own loop.
 - `start()`/`resume()` return `null` when the task blocks in a hooked call instead of parking.
 - Waits Swoole can't interrupt take a cancellation only when they end.
 - Real Fibers created inside tasks still hit the Swoole bug above.

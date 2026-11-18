@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a session save handler suspends
+request: I/O in a session save handler suspends
 --EXTENSIONS--
 phasync
 session

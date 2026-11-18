@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in XSL/DOMXPath PHP-function callbacks runs inline
+request: I/O in XSL/DOMXPath PHP-function callbacks runs inline
 --EXTENSIONS--
 phasync
 --SKIPIF--

@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a tick function and in a pcntl signal handler runs inline (Fiber::suspend() is blocked there)
+request: I/O in a tick function and in a pcntl signal handler runs inline (Fiber::suspend() is blocked there)
 --EXTENSIONS--
 phasync
 --SKIPIF--

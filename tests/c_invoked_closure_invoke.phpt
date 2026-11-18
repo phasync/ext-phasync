@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O inside a closure called through Closure::__invoke() suspends like $closure() (#106)
+request: I/O inside a closure called through Closure::__invoke() suspends like $closure() (#106)
 --EXTENSIONS--
 phasync
 --FILE--

@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in xml_parse() handlers, SplHeap::compare() and SQLite3 callbacks suspends: their state is per object
+request: I/O in xml_parse() handlers, SplHeap::compare() and SQLite3 callbacks suspends: their state is per object
 --EXTENSIONS--
 phasync
 --SKIPIF--

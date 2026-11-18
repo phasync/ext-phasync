@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in UConverter, mb_ereg_replace_callback(), ZipArchive and FFI callbacks runs inline
+request: I/O in UConverter, mb_ereg_replace_callback(), ZipArchive and FFI callbacks runs inline
 --EXTENSIONS--
 phasync
 --SKIPIF--

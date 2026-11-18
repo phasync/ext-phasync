@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in an error handler runs inline, whichever code raised the error (runtime, C function, compile time)
+request: I/O in an error handler runs inline, whichever code raised the error (runtime, C function, compile time)
 --EXTENSIONS--
 phasync
 --FILE--

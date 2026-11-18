@@ -1,6 +1,6 @@
 {
     "name": "phasync/ext-phasync",
-    "description": "PHP extension that makes blocking I/O (PDO, mysqli, curl, streams, sleep) wait cooperatively in fibers an event loop manages (phasync\\ext\\Suspension), and per-coroutine requests (sapi()).",
+    "description": "PHP extension that makes blocking I/O (PDO, mysqli, curl, streams, sleep) wait cooperatively in fibers an event loop manages (phasync\\ext\\Suspension), with preemption and a bundled Scope.",
     "type": "php-ext",
     "license": "MIT",
     "keywords": ["phasync", "fiber", "async", "coroutine", "epoll", "extension"],
@@ -20,6 +20,7 @@
     "php-ext": {
         "extension-name": "phasync",
         "os-families": ["linux", "darwin"],
+        "download-url-method": ["pre-packaged-binary", "composer-default"],
         "configure-options": []
     }
 }

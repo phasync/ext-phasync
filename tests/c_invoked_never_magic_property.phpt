@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in __get/__set/__isset/__unset runs inline (the per-property guard is not a lock)
+request: I/O in __get/__set/__isset/__unset runs inline (the per-property guard is not a lock)
 --EXTENSIONS--
 phasync
 --FILE--

@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a constructor run by constant-expression evaluation (new in an initializer) runs inline
+request: I/O in a constructor run by constant-expression evaluation (new in an initializer) runs inline
 --EXTENSIONS--
 phasync
 --FILE--

@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O through call_user_func_array(), call_user_func(), Closure::call() and ReflectionFunction::invoke() still suspends: they keep no C state
+request: I/O through call_user_func_array(), call_user_func(), Closure::call() and ReflectionFunction::invoke() still suspends: they keep no C state
 --EXTENSIONS--
 phasync
 --FILE--

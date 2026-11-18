@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in an output buffer handler runs inline
+request: I/O in an output buffer handler runs inline
 --EXTENSIONS--
 phasync
 --FILE--

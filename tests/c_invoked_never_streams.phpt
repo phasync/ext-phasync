@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in user stream wrappers during include, url_stat, opendir and in user stream filters runs inline
+request: I/O in user stream wrappers during include, url_stat, opendir and in user stream filters runs inline
 --EXTENSIONS--
 phasync
 --FILE--

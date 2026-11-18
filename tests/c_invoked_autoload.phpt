@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in an autoloader (PHP invoked from C) runs inline, never suspending the request mid-autoload
+request: I/O in an autoloader (PHP invoked from C) runs inline, never suspending the request mid-autoload
 --EXTENSIONS--
 phasync
 --FILE--

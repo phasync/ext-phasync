@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a property hook suspends
+request: I/O in a property hook suspends
 --EXTENSIONS--
 phasync
 --SKIPIF--

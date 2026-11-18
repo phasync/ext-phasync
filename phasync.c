@@ -26,93 +26,9 @@
 
 #include "phasync_php.h"
 #include "phasync_arginfo.h"
-#include "ext/filter/php_filter.h"
-#include "main/php_variables.h"
 
-/* phasync.c is one translation unit with the files it #includes below; suspension/
- * is another (see suspension/suspension.h), and scope/scope.c a third. */
-#include "sapi.c"
-#include "keywords.c"
-#include "statcache.c"
-#include "memo.c"
-#include "gc.c"
-
-/* Swerve's script handler (Swerve::accept()) requires an app's entry file
- * (e.g. WordPress's index.php) from inside a method, so its top-level
- * variables land as that method's locals instead of globals -- the file
- * loses its own global scope. include_global() compiles $file and runs its
- * op_array the way Zend/zend.c's zend_execute_script() runs the primary
- * script: a top-level call frame bound to EG(symbol_table), never the
- * caller's locals, no matter how deeply nested the call (a function, a
- * closure, a Fiber). Unlike zend_execute_script(), an uncaught exception
- * is left for the normal internal-function return path to propagate to our
- * own caller instead of being turned into a fatal error -- there is a PHP
- * caller here to give it to. */
-ZEND_FUNCTION(phasync_ext_include_global)
-{
-	zend_string *filename;
-	zend_op_array *op_array;
-	zend_execute_data *call;
-
-	ZEND_PARSE_PARAMETERS_START(1, 1)
-		Z_PARAM_PATH_STR(filename)
-	ZEND_PARSE_PARAMETERS_END();
-
-	op_array = compile_filename(ZEND_REQUIRE, filename);
-	if (!op_array) {
-		/* Already reported the way a bareword require() reports it: a
-		 * missing file as E_COMPILE_ERROR, a syntax error as a thrown
-		 * ParseError (EG(exception) is set in that case). */
-		return;
-	}
-
-	/* A frame bound to the global symbol table owns its variables there (IS_INDIRECT to its CVs).
-	 * Binding a second one with a variable of the same name would copy the value into both,
-	 * with nothing to bind the first back afterwards, as require from the top level does.
-	 *
-	 * A name that does not exist yet is about to become this call's own -- inside a request,
-	 * phasync_req_own_global() remembers it so phasync_req_finalize() destroys it (running any
-	 * __destruct()) before that request's own output flush and headers, exactly as a fresh
-	 * php-fpm process would when it exits. A name that already exists is left alone either way:
-	 * either it is a real, pre-existing value this call does not own, or (above) still indirectly
-	 * bound by code of this same shared global scope that has not returned yet. */
-	for (uint32_t i = 0; i < op_array->last_var; i++) {
-		zval *zv = zend_hash_find_known_hash(&EG(symbol_table), op_array->vars[i]);
-		if (zv && Z_TYPE_P(zv) == IS_INDIRECT) {
-			zend_throw_error(NULL, "phasync\\ext\\include_global(): $%s is a top-level variable of code still running in the global scope, which %s cannot share",
-				ZSTR_VAL(op_array->vars[i]), ZSTR_VAL(filename));
-			zend_destroy_static_vars(op_array);
-			destroy_op_array(op_array);
-			efree_size(op_array, sizeof(zend_op_array));
-			return;
-		}
-		if (!zv) {
-			phasync_req_own_global(op_array->vars[i]);
-		}
-	}
-
-	call = zend_vm_stack_push_call_frame(ZEND_CALL_TOP_CODE | ZEND_CALL_HAS_SYMBOL_TABLE,
-		(zend_function *) op_array, 0, NULL);
-	call->symbol_table = &EG(symbol_table);
-	zend_init_code_execute_data(call, op_array, return_value);
-	ZEND_OBSERVER_FCALL_BEGIN(call);
-	zend_execute_ex(call);
-	zend_vm_stack_free_call_frame(call);
-
-	zend_destroy_static_vars(op_array);
-	destroy_op_array(op_array);
-	efree_size(op_array, sizeof(zend_op_array));
-}
-
-PHP_INI_BEGIN()
-	PHP_INI_ENTRY("phasync.keywords", "0", PHP_INI_SYSTEM, NULL)
-	PHP_INI_ENTRY("phasync.memo_memory", "16M", PHP_INI_SYSTEM, NULL) /* memo.c; 0: off */
-	PHP_INI_ENTRY("phasync.memo_min_ns", "500", PHP_INI_SYSTEM, NULL)   /* memo.c: a json_decode()/unserialize() faster than this is not stored */
-	PHP_INI_ENTRY("phasync.stat_cache", "0", PHP_INI_SYSTEM, NULL)    /* statcache.c */
-	PHP_INI_ENTRY("phasync.stat_cache_watches", "4096", PHP_INI_SYSTEM, NULL)
-	PHP_INI_ENTRY("phasync.test_stat_cache_untrusted", "0", PHP_INI_SYSTEM, NULL)   /* tests: no filesystem is trusted */
-	PHP_INI_ENTRY("phasync.gc_grace", "0", PHP_INI_SYSTEM, NULL)        /* gc.c: ms; 0: off */
-PHP_INI_END()
+/* phasync.c is one translation unit; suspension/ is another (see suspension/suspension.h),
+ * and scope/scope.c a third. */
 
 /* Scope: bundled fiber-interop/ext-scope (scope/scope.c, a separate translation
  * unit, compiled in via config.m4). phasync drives its module lifecycle itself
@@ -143,12 +59,6 @@ static PHP_MINIT_FUNCTION(phasync)
 			"load it with extension=phasync.so in php.ini, or with -d extension= on the php/php-fpm command line");
 		return FAILURE;
 	}
-	REGISTER_INI_ENTRIES();
-	phasync_memo_startup();
-	phasync_sc_startup();
-	if (INI_BOOL("phasync.keywords")) {
-		phasync_keywords_minit();
-	}
 	if (phasync_scope_elsewhere()) {
 		phasync_scope_bundled = false;
 	} else {
@@ -168,9 +78,6 @@ static PHP_MINIT_FUNCTION(phasync)
 	if (phasync_susp_module_startup(type, module_number) == FAILURE) {
 		return FAILURE;
 	}
-	phasync_req_minit();
-	phasync_next_minit();
-	phasync_gc_minit();
 	return SUCCESS;
 }
 
@@ -190,9 +97,7 @@ static PHP_MINFO_FUNCTION(phasync)
 	} else {
 		php_info_print_table_row(2, "Scope", "provided by PHP");
 	}
-	php_info_print_table_row(2, "gc grace", phasync_gc_off_reason ? phasync_gc_off_reason : PHASYNC_GC(gc_grace) ? "on (phasync.gc_grace)" : "off");
 	php_info_print_table_end();
-	DISPLAY_INI_ENTRIES();
 	if (phasync_scope_bundled) {
 		scope_module_entry.info_func(&phasync_module_entry);
 	}
@@ -200,7 +105,6 @@ static PHP_MINFO_FUNCTION(phasync)
 
 static PHP_MSHUTDOWN_FUNCTION(phasync)
 {
-	phasync_keywords_mshutdown();
 	if (phasync_scope_bundled) {
 		scope_module_entry.module_shutdown_func(type, module_number);
 		if (scope_module_entry.globals_size) {
@@ -216,10 +120,6 @@ static PHP_MSHUTDOWN_FUNCTION(phasync)
 		}
 	}
 	phasync_susp_module_shutdown();
-	phasync_next_mshutdown();
-	phasync_memo_shutdown();
-	phasync_sc_shutdown();
-	UNREGISTER_INI_ENTRIES();
 	return SUCCESS;
 }
 
@@ -232,16 +132,12 @@ static PHP_RINIT_FUNCTION(phasync)
 	}
 
 	phasync_susp_request_startup(module_number);
-	phasync_req_rinit();
-	phasync_gc_rinit();
 	return SUCCESS;
 }
 
 static PHP_RSHUTDOWN_FUNCTION(phasync)
 {
-	phasync_req_rshutdown();
 	phasync_susp_request_shutdown();
-	phasync_gc_rshutdown();
 	if (phasync_scope_bundled) {
 		scope_module_entry.request_shutdown_func(type, module_number);
 	}
@@ -251,7 +147,6 @@ static PHP_RSHUTDOWN_FUNCTION(phasync)
 static ZEND_MODULE_POST_ZEND_DEACTIVATE_D(phasync)
 {
 	phasync_susp_post_deactivate();
-	phasync_memo_request_end();
 	return SUCCESS;
 }
 

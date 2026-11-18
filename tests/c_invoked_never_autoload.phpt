@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in an autoloader reached through class_exists(), spl_autoload_call() and unserialize() runs inline
+request: I/O in an autoloader reached through class_exists(), spl_autoload_call() and unserialize() runs inline
 --EXTENSIONS--
 phasync
 --FILE--

@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a destructor run at free suspends (PHP 8.4+: 8.3 forbids a fiber switch in a destructor)
+request: I/O in a destructor run at free suspends (PHP 8.4+: 8.3 forbids a fiber switch in a destructor)
 --EXTENSIONS--
 phasync
 --SKIPIF--

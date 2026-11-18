@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in serialization callbacks (__serialize, __sleep, __wakeup, __unserialize, Serializable) runs inline
+request: I/O in serialization callbacks (__serialize, __sleep, __wakeup, __unserialize, Serializable) runs inline
 --EXTENSIONS--
 phasync
 --FILE--

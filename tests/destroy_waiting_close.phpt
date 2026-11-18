@@ -5,7 +5,6 @@ phasync
 --SKIPIF--
 <?php if (!class_exists('Fiber')) die('skip requires Fibers'); ?>
 --INI--
-phasync.gc_grace=0
 --FILE--
 <?php
 require __DIR__ . '/destroy.inc';

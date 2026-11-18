@@ -1413,9 +1413,6 @@ static void phasync_inflight_close(php_stream *stream);
 
 static int phasync_stdio_close(php_stream *stream, int close_handle)
 {
-	if (strpbrk(stream->mode, "waxc+")) {
-		phasync_sc_own = true;
-	}
 	phasync_inflight_close(stream);
 	return phasync_stdio_close_orig(stream, close_handle);
 }
@@ -1466,9 +1463,6 @@ static int phasync_stdio_mode(php_stream *stream, php_socket_t *fdp)
 
 static int phasync_stdio_set_option(php_stream *stream, int option, int value, void *ptrparam)
 {
-	if (option == PHP_STREAM_OPTION_TRUNCATE_API && value == PHP_STREAM_TRUNCATE_SET_SIZE) {
-		phasync_sc_own = true;
-	}
 	/* fsync()/fdatasync() wait for the disk: inside a scope, in a fiber, on the
 	 * pool. A stream with a C FILE* (its own buffer, to flush first on PHP's
 	 * thread) stays native; plain file streams write straight to the fd. */
@@ -1528,7 +1522,6 @@ static ssize_t phasync_stdio_write(php_stream *stream, const char *buf, size_t c
 {
 	php_socket_t fd;
 
-	phasync_sc_own = true;
 	/* A buffered write waits for the disk only under writeback pressure, and
 	 * RWF_NOWAIT would refuse any write that allocates blocks: only a pool file
 	 * writes on the pool. */
@@ -1606,14 +1599,12 @@ static void phasync_exec_family(INTERNAL_FUNCTION_PARAMETERS, void (*orig)(INTER
 
 	if (!phasync_reading() || EG(active_fiber) == NULL) {
 		orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-		phasync_sc_own = true;   /* the child has exited: the stat cache drains what it changed */
 		return;
 	}
 	sp.n = phasync_children(sp.before);
 	PHASYNC_G(spawn) = &sp;
 	orig(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 	PHASYNC_G(spawn) = NULL;             /* never left armed, whatever happened */
-	phasync_sc_own = true;
 }
 
 static ZEND_NAMED_FUNCTION(phasync_exec_override)
@@ -2469,16 +2460,6 @@ zend_internal_function *phasync_find_ifunc(const char *name, size_t len)
 	return NULL;
 }
 
-/* Waiting for a child is a sync point for the stat cache: whatever the child changed is in
- * the inotify queue before it exits, so the next lookup drains it (statcache.c). Set after
- * the wait, since other coroutines' lookups may drain while this one waits. */
-#define PHASYNC_SC_SYNC_WRAP(name) \
-	static ZEND_NAMED_FUNCTION(name##_sync) { name(INTERNAL_FUNCTION_PARAM_PASSTHRU); phasync_sc_own = true; }
-PHASYNC_SC_SYNC_WRAP(phasync_proc_close_override)
-PHASYNC_SC_SYNC_WRAP(phasync_pclose_override)
-PHASYNC_SC_SYNC_WRAP(phasync_pcntl_waitpid_override)
-PHASYNC_SC_SYNC_WRAP(phasync_pcntl_wait_override)
-
 /* Install the transport re-registration + internal-function overrides. Called
  * at request start and again by the first Suspension::manage(), and left in place:
  * the hooks are inert outside a managed fiber (the wrapped ops and sleep/pool
@@ -2543,7 +2524,7 @@ static void phasync_install_hooks(void)
 	}
 	if ((f = phasync_find_ifunc("proc_close", sizeof("proc_close") - 1))) {
 		PHASYNC_G(orig_proc_close) = f->handler;
-		f->handler = phasync_proc_close_override_sync;
+		f->handler = phasync_proc_close_override;
 	}
 	if ((f = phasync_find_ifunc("curl_exec", sizeof("curl_exec") - 1))) {
 		PHASYNC_G(orig_curl_exec) = f->handler;
@@ -2584,11 +2565,11 @@ static void phasync_install_hooks(void)
 	}
 	if ((f = phasync_find_ifunc("pcntl_waitpid", sizeof("pcntl_waitpid") - 1))) {
 		PHASYNC_G(orig_pcntl_waitpid) = f->handler;
-		f->handler = phasync_pcntl_waitpid_override_sync;
+		f->handler = phasync_pcntl_waitpid_override;
 	}
 	if ((f = phasync_find_ifunc("pcntl_wait", sizeof("pcntl_wait") - 1))) {
 		PHASYNC_G(orig_pcntl_wait) = f->handler;
-		f->handler = phasync_pcntl_wait_override_sync;
+		f->handler = phasync_pcntl_wait_override;
 	}
 	for (zend_long i = 0; i < (zend_long) PHASYNC_FS_NFUNCS; i++) {
 		if ((f = phasync_find_ifunc(phasync_fs_funcs[i].name, strlen(phasync_fs_funcs[i].name)))) {
@@ -2668,7 +2649,7 @@ static void phasync_install_hooks(void)
 	}
 	if ((f = phasync_find_ifunc("pclose", sizeof("pclose") - 1))) {
 		PHASYNC_G(orig_pclose) = f->handler;
-		f->handler = phasync_pclose_override_sync;
+		f->handler = phasync_pclose_override;
 	}
 	phasync_conn_hooks_install();
 	phasync_persist_install();

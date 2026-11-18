@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a destructor run by the cycle collector (a GC fiber) runs inline
+request: I/O in a destructor run by the cycle collector (a GC fiber) runs inline
 --EXTENSIONS--
 phasync
 --FILE--

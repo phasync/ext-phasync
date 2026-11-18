@@ -1,5 +1,5 @@
 --TEST--
-sapi(): I/O in a usort() comparator runs inline
+request: I/O in a usort() comparator runs inline
 --EXTENSIONS--
 phasync
 --FILE--
