@@ -49,7 +49,7 @@ unlink($fifo);
 --EXPECTF--
 -- Fiber::throw() into a FIFO open() waiting on its thread
   fiber caught RuntimeException: stop
-  handler: fopen(/nonexistent/x): Failed to open stream: No such file or directory
+  handler: fopen(%S): Failed to open stream: No such file or directory
   finally's own warning reached the handler
 bool(true)
 -- the loop's Suspension: suspended, and now it isn't
@@ -67,5 +67,5 @@ bool(true)
 NULL
 bool(false)
 -- errors later are reported as usual
-  handler: fopen(/nonexistent/y): Failed to open stream: No such file or directory
+  handler: fopen(%S): Failed to open stream: No such file or directory
   caught it

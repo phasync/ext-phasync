@@ -22,16 +22,18 @@ jobs:
       - run: tools/check-static-build.sh ${{ matrix.php }} "$RUNNER_TEMP/php"
 
   build-test:
-    name: PHP ${{ matrix.php }}
+    name: PHP ${{ matrix.php }} ${{ matrix.ts }}
     runs-on: ubuntu-latest
-    # In the official PHP image: phpize, php-config and docker-php-ext-install as PHP's own build has them
+    # In the official PHP image: phpize, php-config and docker-php-ext-install as PHP's own build has them.
+    # Its variant: -zts, or for NTS -cli up to 8.5 and -nts from 8.6 (whose -cli is ZTS)
     container:
-      image: php:${{ matrix.php }}-cli
+      image: php:${{ matrix.php }}-${{ matrix.ts == 'zts' && 'zts' || (matrix.php == '8.3' || matrix.php == '8.4' || matrix.php == '8.5') && 'cli' || 'nts' }}
       options: --ulimit nofile=65536:65536   # phasync's IO-7 opens 2600 descriptors (Docker's soft limit is 1024)
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.3', '8.4', '8.5']   # ext-phasync needs PHP 8.3+
+        php: ['8.3', '8.4', '8.5', '8.6']   # ext-phasync needs PHP 8.3+
+        ts: [nts, zts]
     # The databases' data on tmpfs: an image's VOLUME would leave an anonymous volume per run
     services:
       # For tests/mysqlnd_suspends.phpt (skipped when PHASYNC_TEST_MYSQL is unset).

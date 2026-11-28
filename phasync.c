@@ -51,6 +51,9 @@ static bool phasync_scope_elsewhere(void)
 
 static PHP_MINIT_FUNCTION(phasync)
 {
+#if defined(ZTS) && defined(COMPILE_DL_PHASYNC)
+	ZEND_TSRMLS_CACHE_UPDATE();   /* this thread's globals, before the first CG()/EG() */
+#endif
 	/* dl() or FPM's php_admin_value[extension]: after startup, too late for the
 	 * observers, the zend_extension and the hooks MINIT installs (issue #9) */
 	if (php_get_module_initialized()) {
@@ -127,6 +130,9 @@ static PHP_MSHUTDOWN_FUNCTION(phasync)
 
 static PHP_RINIT_FUNCTION(phasync)
 {
+#if defined(ZTS) && defined(COMPILE_DL_PHASYNC)
+	ZEND_TSRMLS_CACHE_UPDATE();   /* this thread's globals, before the first CG()/EG() */
+#endif
 	if (phasync_scope_bundled) {
 		scope_module_entry.request_startup_func(type, module_number);
 	}

@@ -19,7 +19,7 @@ jobs:
       - id: m
         run: |
           php='${{ inputs.php }}'
-          echo "php=$( [ -n "$php" ] && echo "[\"$php\"]" || echo '["8.3","8.4","8.5"]')" >> "$GITHUB_OUTPUT"   # ext-phasync needs PHP 8.3+
+          echo "php=$( [ -n "$php" ] && echo "[\"$php\"]" || echo '["8.3","8.4","8.5","8.6"]')" >> "$GITHUB_OUTPUT"   # ext-phasync needs PHP 8.3+
 
   build-test:
     name: PHP ${{ matrix.php }} macOS arm64

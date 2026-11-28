@@ -101,18 +101,20 @@ make test
 # load per-run in CLI:  php -d extension=modules/phasync.so your-app.php
 ```
 
-It builds for PHP 8.3 to 8.5, on Linux and macOS. `phasync_arginfo.h` is maintained by hand
+It builds for PHP 8.3 to 8.6, NTS and ZTS, on Linux and macOS, as a shared extension or built into PHP
+(`ext/phasync`, which needs ext/session too). Under ZTS it runs one PHP thread per process (the CLI, Docker's
+ZTS images); several PHP threads in one process (FrankenPHP, ext/parallel) are untested. `phasync_arginfo.h` is maintained by hand
 (`Makefile.frag` keeps make from regenerating it): never regenerate it with `gen_stub`.
 
 ## Install
 
-**PIE** installs the extension and enables it in `php.ini`, for every SAPI (a prebuilt binary from the release for PHP 8.3–8.5 NTS on Linux x86_64/arm64 glibc/musl and macOS arm64/x86_64, built from source otherwise):
+**PIE** installs the extension and enables it in `php.ini`, for every SAPI (a prebuilt binary from the release for PHP 8.3–8.6 NTS and ZTS on Linux x86_64/arm64 glibc/musl and macOS arm64/x86_64, built from source otherwise):
 
 ```sh
 pie install phasync/ext-phasync
 ```
 
-**With phasync** — `composer require phasync/phasync` carries prebuilt binaries (PHP 8.3–8.5 NTS, Linux
+**With phasync** — `composer require phasync/phasync` carries prebuilt binaries (PHP 8.3–8.6 NTS and ZTS, Linux
 x86_64/aarch64 glibc/musl, macOS arm64/x86_64) on its release tags. `vendor/bin/phasync script.php` runs
 PHP with the matching one loaded, and `phasync\ext\ensure_loaded()` loads it into a running CLI
 script. Both use an extension that is already installed (PIE, `php.ini`) as it is.
