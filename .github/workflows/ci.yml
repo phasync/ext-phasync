@@ -8,6 +8,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  static-build:
+    name: Built into PHP ${{ matrix.php }}
+    # as an embedding build does it (php-src ext/phasync, --enable-phasync): #26
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.6']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends autoconf >/dev/null
+      - run: tools/check-static-build.sh ${{ matrix.php }} "$RUNNER_TEMP/php"
+
   build-test:
     name: PHP ${{ matrix.php }}
     runs-on: ubuntu-latest

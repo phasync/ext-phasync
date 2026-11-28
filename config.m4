@@ -26,4 +26,7 @@ if test "$PHP_PHASYNC" != "no"; then
   PHP_NEW_EXTENSION(phasync, phasync.c suspension/unit.c scope/scope.c, $ext_shared,, -DZEND_ENABLE_STATIC_TSRMLS_CACHE=1)
   PHP_ADD_BUILD_DIR([$ext_builddir/suspension])
   PHP_ADD_MAKEFILE_FRAGMENT
+  dnl built into PHP (ext/phasync): the bundled Scope's php_session_flush() and the rest are
+  dnl linked, not looked up at run time, so session must be built in too
+  PHP_ADD_EXTENSION_DEP(phasync, session)
 fi
