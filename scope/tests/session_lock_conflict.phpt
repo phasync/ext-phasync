@@ -52,6 +52,9 @@ $b->run(fn() => session_write_close());
 
 // a user handler that does not lock: both scopes may open the same id, as under php-fpm
 class MemoryHandler implements SessionHandlerInterface {
+    // PHP 8.6 warns without them
+    public function create_sid(): string { return bin2hex(random_bytes(16)); }
+    public function validateId(string $id): bool { return true; }
     public static array $data = [];
     public function open(string $path, string $name): bool { return true; }
     public function close(): bool { return true; }

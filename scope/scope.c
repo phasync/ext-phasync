@@ -43,6 +43,10 @@
 #include "ext/spl/spl_exceptions.h"
 #include "scope_arginfo.h"
 
+#ifndef XtOffsetOf   /* PHP 8.6 dropped it for offsetof() */
+# define XtOffsetOf(s_type, field) offsetof(s_type, field)
+#endif
+
 #if defined(ZTS) && defined(COMPILE_DL_SCOPE)
 ZEND_TSRMLS_CACHE_EXTERN()
 #endif
@@ -142,9 +146,10 @@ typedef struct {
 	__typeof__(((php_ps_globals *) 0)->mod_user_names) user_names;
 	bool user_implemented;
 	bool user_is_open;
-	zend_string *user_class_name;
 #if PHP_VERSION_ID >= 80600
 	bool user_obj_methods;
+#else
+	zend_string *user_class_name;
 #endif
 	zend_string *vars;
 	zval http_vars;
@@ -685,7 +690,7 @@ static php_ps_globals *scope_ps;
 #if PHP_VERSION_ID >= 80600
 # define SCOPE_SESS_OBJMETHODS(X) X(user_obj_methods, mod_user_uses_object_methods_as_handlers)
 #else
-# define SCOPE_SESS_OBJMETHODS(X)
+# define SCOPE_SESS_OBJMETHODS(X) X(user_class_name, mod_user_class_name)
 #endif
 #if PHP_VERSION_ID >= 80300
 # define SCOPE_SESS_STARTED(X) X(started_file, session_started_filename) X(started_line, session_started_lineno)
@@ -695,7 +700,7 @@ static php_ps_globals *scope_ps;
 #define SCOPE_SESS_FIELDS(X) \
 	X(id, id) X(status, session_status) X(mod, mod) X(mod_data, mod_data) \
 	X(user_names, mod_user_names) X(user_implemented, mod_user_implemented) \
-	X(user_is_open, mod_user_is_open) X(user_class_name, mod_user_class_name) SCOPE_SESS_OBJMETHODS(X) \
+	X(user_is_open, mod_user_is_open) SCOPE_SESS_OBJMETHODS(X) \
 	X(vars, session_vars) X(http_vars, http_session_vars) X(send_cookie, send_cookie) \
 	X(define_sid, define_sid) X(in_save_handler, in_save_handler) X(set_handler, set_handler) \
 	SCOPE_SESS_STARTED(X)
@@ -729,7 +734,9 @@ static void scope_sess_free(scope_sess *ss)
 
 	if (ss->id) zend_string_release(ss->id);
 	if (ss->vars) zend_string_release(ss->vars);
+#if PHP_VERSION_ID < 80600
 	if (ss->user_class_name) zend_string_release(ss->user_class_name);
+#endif
 #if PHP_VERSION_ID >= 80300
 	if (ss->started_file) zend_string_release(ss->started_file);
 #endif
@@ -750,7 +757,12 @@ static zend_always_inline bool scope_sess_live_pristine(void)
 	php_ps_globals *p = scope_ps;
 	zval *names = (zval *) &p->mod_user_names;
 
-	if (p->id || p->mod_data || p->mod_user_implemented || p->mod_user_is_open || p->mod_user_class_name
+	if (p->id || p->mod_data || p->mod_user_implemented || p->mod_user_is_open
+#if PHP_VERSION_ID >= 80600
+		|| p->mod_user_uses_object_methods_as_handlers
+#else
+		|| p->mod_user_class_name
+#endif
 		|| p->session_vars || !Z_ISUNDEF(p->http_session_vars) || p->send_cookie || !p->define_sid
 		|| p->in_save_handler || p->set_handler
 		|| p->session_status != (p->mod ? php_session_none : php_session_disabled)) {
@@ -1978,7 +1990,10 @@ static ZEND_NAMED_FUNCTION(scope_bound_call)
 
 ZEND_METHOD(Scope, bind)
 {
-	zval *closure, this_zv;
+	zval *closure;
+#if PHP_VERSION_ID < 80600
+	zval this_zv;
+#endif
 	zend_object *cobj, *this_obj = NULL;
 	zend_class_entry *called_scope = NULL;
 	zend_function *fptr = NULL;
@@ -2011,7 +2026,7 @@ ZEND_METHOD(Scope, bind)
 	f.scope = orig->common.scope;
 	f.num_args = orig->common.num_args;
 	f.required_num_args = orig->common.required_num_args;
-	f.arg_info = (zend_internal_arg_info *) orig->common.arg_info;
+	f.arg_info = (__typeof__(f.arg_info)) orig->common.arg_info;   /* zend_arg_info from PHP 8.6 */
 	f.handler = scope_bound_call;
 
 	b = emalloc(sizeof(scope_bound));
@@ -2021,10 +2036,14 @@ ZEND_METHOD(Scope, bind)
 	f.reserved[scope_bound_handle] = b;
 	zend_hash_index_add_new_ptr(&SCOPE_G(bound), (zend_ulong) (uintptr_t) b, b);
 
+#if PHP_VERSION_ID >= 80600
+	zend_create_closure(return_value, (zend_function *) &f, f.scope, called_scope, this_obj);
+#else
 	if (this_obj) {
 		ZVAL_OBJ(&this_zv, this_obj);
 	}
 	zend_create_closure(return_value, (zend_function *) &f, f.scope, called_scope, this_obj ? &this_zv : NULL);
+#endif
 	zend_string_release(f.function_name);
 
 	if (scope_closure_free_orig == NULL) {
@@ -2127,15 +2146,24 @@ static const zend_function_entry scope_generator_methods[] = {
 
 /* ---- the first user: json_last_error() per scope (INI scope.isolate_json_errors) */
 
+/* PHP 8.6 keeps the error's line and column beside its code */
+#if PHP_VERSION_ID >= 80600
+typedef php_json_error_details scope_json_error;
+# define SCOPE_JSON_ERROR error_details
+#else
+typedef php_json_error_code scope_json_error;
+# define SCOPE_JSON_ERROR error_code
+#endif
+
 static void scope_json_init(void *state)
 {
-	*(php_json_error_code *) state = PHP_JSON_ERROR_NONE;
+	memset(state, 0, sizeof(scope_json_error));   /* PHP_JSON_ERROR_NONE */
 }
 
 static void scope_register_json(void)
 {
 	zend_module_entry *json = zend_hash_str_find_ptr(&module_registry, ZEND_STRL("json"));
-	scope_state state = { NULL, sizeof(php_json_error_code), scope_json_init, NULL };
+	scope_state state = { NULL, sizeof(scope_json_error), scope_json_init, NULL };
 
 	if (json == NULL || json->globals_size != sizeof(zend_json_globals)) {
 		return;
@@ -2143,7 +2171,7 @@ static void scope_register_json(void)
 #ifdef ZTS
 	return;   /* the prototype keeps to NTS builds */
 #else
-	state.live = &((zend_json_globals *) json->globals_ptr)->error_code;
+	state.live = &((zend_json_globals *) json->globals_ptr)->SCOPE_JSON_ERROR;
 	scope_register_state(&state);
 #endif
 }

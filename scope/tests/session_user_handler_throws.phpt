@@ -4,6 +4,7 @@ Session: an exception from a user save handler's write() at scope destruction pr
 scope
 session
 --INI--
+session.use_strict_mode=0
 session.use_cookies=0
 session.cache_limiter=
 --FILE--
@@ -11,6 +12,9 @@ session.cache_limiter=
 ob_start();
 class Handler implements SessionHandlerInterface
 {
+    // PHP 8.6 warns without them
+    public function create_sid(): string { return bin2hex(random_bytes(16)); }
+    public function validateId(string $id): bool { return true; }
     public function open(string $path, string $name): bool { return true; }
     public function read(string $id): string|false { return ''; }
     public function write(string $id, string $data): bool { throw new RuntimeException("write failed"); }

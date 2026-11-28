@@ -4,6 +4,7 @@ Session: a scope's session is written and closed when the scope is destroyed whi
 scope
 session
 --INI--
+session.use_strict_mode=0
 session.use_cookies=0
 session.cache_limiter=
 --FILE--
@@ -11,6 +12,9 @@ session.cache_limiter=
 ob_start();   // in the CLI the first output counts as sent headers, and session_set_save_handler() refuses after that
 class Handler implements SessionHandlerInterface
 {
+    // PHP 8.6 warns without them
+    public function create_sid(): string { return bin2hex(random_bytes(16)); }
+    public function validateId(string $id): bool { return true; }
     public ?object $owner = null;
     public function __construct(private string $name) {}
     public function open(string $path, string $name): bool { return true; }

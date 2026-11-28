@@ -4,6 +4,7 @@ Session: in a scope, $_SESSION keeps its array after session_write_close(), sess
 scope
 session
 --INI--
+session.use_strict_mode=0
 session.save_handler=files
 session.use_cookies=0
 session.save_path={TMP}
