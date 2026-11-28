@@ -9,7 +9,7 @@ json
 scope.isolate_json_errors=1
 --FILE--
 <?php
-$err = fn() => json_last_error_msg();
+$err = fn() => preg_replace('/ near location \d+:\d+$/', '', json_last_error_msg());   // PHP 8.6 adds where
 
 json_decode('{bad');
 echo "main: ", $err(), "\n";

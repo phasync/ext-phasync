@@ -4,6 +4,7 @@ Session: a scope still alive at request end has its session written before ext/s
 scope
 session
 --INI--
+session.use_strict_mode=0
 session.save_handler=files
 session.use_cookies=0
 session.save_path={TMP}

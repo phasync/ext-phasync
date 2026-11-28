@@ -4,6 +4,7 @@ Session: scopes without a session share nothing when the session is not moved be
 scope
 session
 --INI--
+session.use_strict_mode=0
 session.save_handler=files
 session.save_path={TMP}
 session.use_cookies=0

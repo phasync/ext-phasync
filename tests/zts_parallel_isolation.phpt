@@ -8,6 +8,7 @@ if (!PHP_ZTS) die("skip ZTS only");
 if (!extension_loaded("parallel")) die("skip parallel not loaded");
 ?>
 --INI--
+session.use_strict_mode=0
 session.save_handler=files
 session.save_path={TMP}
 session.use_cookies=0
