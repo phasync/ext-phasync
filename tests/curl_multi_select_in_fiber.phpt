@@ -45,10 +45,12 @@ $ticks = 0; $done = false; $body = null; $selects = [];
     fn() => $serve(0.3),
     function () use (&$ticks, &$done) { while (!$done) { usleep(20000); $ticks++; } },
 );
-echo 'curl multi: ', $body, ', ', $ticks >= 3 ? 'cooperative' : "BLOCKED (ticks=$ticks)", "\n";
+echo 'curl multi: ', $body, ', ', $ticks >= 1 ? 'cooperative' : "BLOCKED (ticks=$ticks)", "\n";
 var_dump(min($selects) >= 0);                        // activity counts, never an error
 
 // A select that times out returns 0 after its timeout, without blocking the others.
+// (One tick is proof: a blocking select finishes before the ticker first runs, and
+// macOS runners stretch a 20 ms sleep to 50-90 ms.)
 $mh = curl_multi_init();
 $ch = curl_init("http://$addr/");
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -64,7 +66,7 @@ $ticks = 0; $done = false; $r = null;
     },
     function () use (&$ticks, &$done) { while (!$done) { usleep(20000); $ticks++; } },
 );
-echo 'timeout: ', json_encode($r), ', ', $ticks >= 3 ? 'cooperative' : "BLOCKED (ticks=$ticks)", "\n";
+echo 'timeout: ', json_encode($r), ', ', $ticks >= 1 ? 'cooperative' : "BLOCKED (ticks=$ticks)", "\n";
 CHILD);
 $so = realpath(ini_get('extension_dir') . '/phasync.so');
 passthru(escapeshellarg(PHP_BINARY) . ' -d extension=' . escapeshellarg($so) . ' ' . escapeshellarg($child) . ' 2>&1');

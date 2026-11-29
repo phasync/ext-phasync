@@ -27,7 +27,9 @@ var_dump($signals, count($calls) > 0, in_array('signal', $calls, true));
 echo "-- time limit\n";
 $calls = [];
 register_shutdown_function(function () use (&$calls) {
-    var_dump(count($calls) > 10);
+    // preemption keeps firing once the time limit is armed (> 3, not ~50: macOS runners'
+    // timers are coarse); the count is printed if not
+    var_dump(count($calls) > 3 ?: count($calls));
 });
 set_time_limit(1);
 while (true);
