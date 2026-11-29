@@ -115,6 +115,8 @@ jobs:
         run: ./tools/check-scope-yield.sh
 
       - name: pcov (zend_execute_ex override) regression (#2)
+        # the PHP 8.6 images have no pecl
+        if: matrix.php != '8.6'
         run: |
           pecl install -f pcov >/dev/null 2>&1 || echo "pcov unavailable for PHP ${{ matrix.php }}, skipping"
           D=$(php-config --extension-dir)
@@ -123,6 +125,8 @@ jobs:
           fi
 
       - name: Swoole coroutine frames regression
+        # the PHP 8.6 images have no pecl
+        if: matrix.php != '8.6'
         run: |
           # Swoole's default build needs OpenSSL and Brotli; it asks for options, the defaults are fine
           apt-get install -y -qq libssl-dev libbrotli-dev >/dev/null
