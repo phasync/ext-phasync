@@ -141,6 +141,10 @@ jobs:
           git ls-remote --exit-code --heads https://github.com/phasync/phasync.git "$BRANCH" >/dev/null || BRANCH=main
           git clone -q --depth 1 -b "$BRANCH" https://github.com/phasync/phasync.git "$RUNNER_TEMP/phasync"
           cd "$RUNNER_TEMP/phasync"
+          # Pest's output needs mbstring, which the PHP 8.6 images leave out
+          if ! php -m | grep -qx mbstring; then
+            apt-get update -qq && apt-get install -y -qq libonig-dev >/dev/null && docker-php-ext-install mbstring >/dev/null
+          fi
           composer install -q --no-interaction --no-progress
           mkdir -p "$RUNNER_TEMP/ini" && echo "extension=$GITHUB_WORKSPACE/modules/phasync.so" > "$RUNNER_TEMP/ini/phasync.ini"
           PHP_INI_SCAN_DIR=":$RUNNER_TEMP/ini" php -r 'exit(extension_loaded("phasync") ? 0 : 1);'
