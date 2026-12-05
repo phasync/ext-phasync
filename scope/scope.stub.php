@@ -17,7 +17,7 @@
  * With scope.locale_timezone=1 (the default) the default timezone (date_default_timezone_get()/
  * set()) and, when intl is loaded, the default locale (Locale::getDefault()/setDefault()) follow
  * the scope the same way: a new scope starts with the ini values, not its creator's, and a change
- * stays in the scope.
+ * stays in the scope. That includes ini_set() of date.timezone and intl.default_locale.
  *
  * A fiber runs in the scope current where it is started; new Fiber($scope->bind($fn)) runs in
  * $scope whoever starts it.

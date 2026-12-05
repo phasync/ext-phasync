@@ -41,6 +41,12 @@ The root scope is one object for the whole request (process, on the CLI). It is 
 `Scope::getCurrent() !== Scope::getRootScope()`. To start something that belongs to no request
 from inside one: `Scope::getRootScope()->run(fn() => /* start the service */)`.
 
+## Unreleased
+
+`ini_set('date.timezone')` inside a scope now changes only that scope, as `ini_set('intl.default_locale')` already
+did: before, it changed the timezone of every scope that had not set its own, and the root's. A new scope starts with
+the `date.timezone` the request started with, not with a value the root has set since.
+
 ## Release 0.6.1
 
 Fixes a hang on PHP 8.2 to 8.4: `unset()` of a request superglobal inside a scope, with `$_REQUEST` also set,
@@ -242,8 +248,13 @@ How it is done, and what a switch costs:
   intl's globals (and headers) are not reachable from another extension, and going through the ini entry also keeps
   the engine's ini restore at request end correct. When two scopes have the same locale a switch is a string
   comparison; when they differ it allocates the new ini string (the one cost above two words).
-- `ini_set('date.timezone')` is a request-wide ini, not scope state. A scope that has set its own timezone is not
-  affected by it; a scope that never set one uses the ini value, which is the same for all of them.
+- **The `date.timezone` and `intl.default_locale` ini entries** are scope state too: `ini_set()`, `ini_restore()`
+  and `ini_get()` of them act on the current scope only, so nothing another scope does changes a scope's timezone or
+  locale. A new scope starts with the values the request started with. Inside a scope they behave as in a request:
+  a timezone set with `date_default_timezone_set()` wins over the ini. ext/date keeps the ini value apart from its
+  `timezone` global, so it is swapped like the locale's ini entry, when two scopes' values differ. ext/intl has only
+  the ini entry: `Locale::setDefault()` is `ini_set('intl.default_locale')`, so the two cannot be told apart. Other
+  ini entries stay request-wide.
 
 `scope.locale_timezone` (default `1`, `PHP_INI_SYSTEM`) turns this off independently of `scope.superglobals`:
 with `0`, all scopes share one timezone and one locale.
