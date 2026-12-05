@@ -459,7 +459,7 @@ static void phasync_stream_forget(php_stream *stream)
 			continue;
 		}
 		if (fd == -2) {
-			fd = phasync_stream_fd(stream);
+			fd = phasync_stream_raw_fd(stream);
 		}
 		if (fd == -1 || p->fork_gen != phasync_fork_gen
 		 || (r = zend_hash_index_find_ptr(&p->regs, (zend_ulong) fd)) == NULL || r->stream != stream) {
