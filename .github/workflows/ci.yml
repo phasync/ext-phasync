@@ -21,6 +21,55 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends autoconf >/dev/null
       - run: tools/check-static-build.sh ${{ matrix.php }} "$RUNNER_TEMP/php"
 
+  other-images:
+    # The release's binaries are built on each minor's latest Debian 12 (or Alpine) image and run on
+    # all of its images and on distributions' PHP. Built that way here, then loaded with every symbol
+    # resolved at once (LD_BIND_NOW) and smoke-tested, with the bundled ext-scope's session tests, on
+    # each minor's first and current official images, NTS and ZTS, glibc and musl, and on Ubuntu's
+    # and Debian's PHP. Found: preadv2 (musl 1.2.5 only: Alpine < 3.20 could not load phasync.so),
+    # and ext-scope's session globals size check (per-scope sessions off on PHP 8.3.0-8.3.35).
+    name: Release build on ${{ matrix.run }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { minor: '8.3', run: 8.3.0-cli }
+          - { minor: '8.3', run: 8.3.0-zts }
+          - { minor: '8.3', run: 8.3-cli }
+          - { minor: '8.3', run: 8.3-zts }
+          - { minor: '8.3', run: 8.3.0-cli-alpine }
+          - { minor: '8.3', run: 8.3-cli-alpine }
+          - { minor: '8.3', run: 'ubuntu:24.04' }
+          - { minor: '8.4', run: 8.4.1-cli }
+          - { minor: '8.4', run: 8.4.1-zts }
+          - { minor: '8.4', run: 8.4-cli }
+          - { minor: '8.4', run: 8.4-zts }
+          - { minor: '8.4', run: 8.4.1-cli-alpine }
+          - { minor: '8.4', run: 8.4-cli-alpine }
+          - { minor: '8.4', run: 'debian:trixie' }
+          - { minor: '8.5', run: 8.5.0-cli }
+          - { minor: '8.5', run: 8.5.0-zts }
+          - { minor: '8.5', run: 8.5-cli }
+          - { minor: '8.5', run: 8.5-zts }
+          - { minor: '8.5', run: 8.5.0-cli-alpine }
+          - { minor: '8.5', run: 8.5-cli-alpine }
+          - { minor: '8.6', run: 8.6.0-nts }
+          - { minor: '8.6', run: 8.6.0-zts }
+          - { minor: '8.6', run: 8.6-nts }
+          - { minor: '8.6', run: 8.6-zts }
+          - { minor: '8.6', run: 8.6.0-nts-alpine }
+          - { minor: '8.6', run: 8.6-nts-alpine }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Pull the images (retried; Docker Hub may refuse for a while)
+        run: |
+          run='${{ matrix.run }}'; case "$run" in *:*) img=$run;; *) img=php:$run;; esac
+          case "$run" in *-alpine) libc=alpine;; *) libc=bookworm;; esac
+          case "$run" in *zts*) v=zts;; *nts*) v=nts;; *) v=cli;; esac
+          for i in $(seq 1 5); do docker pull -q "$img" && docker pull -q "php:${{ matrix.minor }}-$v-$libc" && exit 0; sleep 30; done; exit 1
+      - run: tools/check-other-images.sh ${{ matrix.minor }} '${{ matrix.run }}'
+
   build-test:
     name: PHP ${{ matrix.php }} ${{ matrix.ts }}
     runs-on: ubuntu-latest

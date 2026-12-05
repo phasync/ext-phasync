@@ -743,6 +743,19 @@ static php_ps_globals *scope_ps;
 	X(define_sid, define_sid) X(in_save_handler, in_save_handler) X(set_handler, set_handler) \
 	SCOPE_SESS_STARTED(X)
 
+/* The end of the last php_ps_globals field this file uses. */
+static size_t scope_ps_used_size(void)
+{
+	size_t end = offsetof(php_ps_globals, default_mod) + sizeof(((php_ps_globals *) 0)->default_mod), e;
+
+#define SCOPE_PS_END(name, field) \
+	e = offsetof(php_ps_globals, field) + sizeof(((php_ps_globals *) 0)->field); \
+	end = e > end ? e : end;
+	SCOPE_SESS_FIELDS(SCOPE_PS_END)
+#undef SCOPE_PS_END
+	return end;
+}
+
 /* A new scope's session state: none started, the save handler of the session.save_handler ini. */
 static scope_sess *scope_sess_new(void)
 {
@@ -2203,7 +2216,8 @@ static void scope_register_json(void)
 	zend_module_entry *json = zend_hash_str_find_ptr(&module_registry, ZEND_STRL("json"));
 	scope_state state = { NULL, sizeof(scope_json_error), scope_json_init, NULL };
 
-	if (json == NULL || json->globals_size != sizeof(zend_json_globals)) {
+	/* at least up to the field used: a patch release may append to the struct (see the session's) */
+	if (json == NULL || json->globals_size < offsetof(zend_json_globals, SCOPE_JSON_ERROR) + sizeof(scope_json_error)) {
 		return;
 	}
 #ifdef ZTS
@@ -2274,7 +2288,10 @@ static PHP_MINIT_FUNCTION(scope)
 	}
 	{
 		zend_module_entry *session = zend_hash_str_find_ptr(&module_registry, ZEND_STRL("session"));
-		if (session && session->globals_size == sizeof(php_ps_globals)) {
+		/* At least the fields used here: patch releases append to php_ps_globals (8.3.36 did), and
+		 * this build's sizeof() is then larger than an older patch's. Requiring it equal turned
+		 * the per-scope session off, silently, on every patch older than the build's. */
+		if (session && session->globals_size >= scope_ps_used_size()) {
 			scope_session_module = session;
 #ifndef ZTS
 			scope_ps = session->globals_ptr;
