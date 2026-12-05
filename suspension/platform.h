@@ -106,8 +106,8 @@
 # include <sys/syscall.h>
 # include <sys/sysmacros.h>
 # include <sys/vfs.h>
-# ifndef SYS_preadv2
-#  error "phasync needs preadv2(2) (Linux 4.6)"
+# if !defined(SYS_preadv2) || !defined(SYS_pwritev2)
+#  error "phasync needs preadv2(2) and pwritev2(2) (Linux 4.6)"
 # endif
 # ifndef RWF_NOWAIT
 #  define RWF_NOWAIT 0x00000008   /* Linux 4.14 */

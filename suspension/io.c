@@ -593,7 +593,9 @@ static ssize_t phasync_pipe_read_nowait(php_socket_t fd, char *buf, size_t count
 #if PHASYNC_HAVE_NOWAIT
 	if (!phasync_pipe_dev_blocked(fd)) {
 		struct iovec iov = { buf, count };
-		ssize_t n = preadv2(fd, &iov, 1, -1, RWF_NOWAIT);
+		/* the system call, not libc's preadv2(): musl has it only from 1.2.5 (Alpine 3.20), and
+		 * the musl binaries, built on the latest Alpine, would not load on older ones */
+		ssize_t n = syscall(SYS_preadv2, fd, &iov, 1, -1L, -1L, RWF_NOWAIT);
 
 		if (n >= 0 || (errno != ENOSYS && errno != EOPNOTSUPP && errno != EINVAL)) {
 			PHASYNC_G(sw_pipe_nowait)++;
@@ -615,7 +617,7 @@ static ssize_t phasync_pipe_write_nowait(php_socket_t fd, const char *buf, size_
 #if PHASYNC_HAVE_NOWAIT
 	if (!phasync_pipe_dev_blocked(fd)) {
 		struct iovec iov = { (void *) buf, count };
-		ssize_t n = pwritev2(fd, &iov, 1, -1, RWF_NOWAIT);
+		ssize_t n = syscall(SYS_pwritev2, fd, &iov, 1, -1L, -1L, RWF_NOWAIT); /* as above */
 
 		if (n >= 0 || (errno != ENOSYS && errno != EOPNOTSUPP && errno != EINVAL)) {
 			PHASYNC_G(sw_pipe_nowait)++;
