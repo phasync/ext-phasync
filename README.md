@@ -12,8 +12,26 @@ libraries, no changes to your code:
   busy, waiting on them with epoll: at 50,000 connections a hello-world server handled 2 to 4
   times as many requests per second as with PHP's own `stream_select()`.
 
-`pie install phasync/ext-phasync` builds and enables it; `composer require phasync/phasync` carries
-prebuilt binaries. MIT, no dependencies: [the Ennerd philosophy](PHILOSOPHY.md).
+MIT, no dependencies: [the Ennerd philosophy](PHILOSOPHY.md).
+
+## Install
+
+PHP 8.3 to 8.6, NTS and ZTS. Prebuilt binaries exist for Linux x86-64 and ARM64 (glibc and musl)
+and macOS (arm64, x86-64). The [phasync library](https://github.com/phasync/phasync)
+(`composer require phasync/phasync`) works without the extension; how the extension gets loaded
+depends on where the code runs:
+
+| Where the code runs | How the extension gets loaded |
+|---|---|
+| A CLI script in a project using phasync | `vendor/bin/phasync script.php` instead of `php script.php`: it loads the binary that ships in phasync's package (PHP processes the script starts load it too). Or call `phasync\ext\ensure_loaded();` first thing in the script. |
+| PHP-FPM, Apache mod_php, or every CLI run | `pie install phasync/ext-phasync` ([PIE](https://github.com/php/pie)) downloads the prebuilt binary for your PHP and enables it in `php.ini`; it builds from source only where no binary fits. PIE may first say build tools are missing: they are only needed for that build. |
+| [Swerve](https://github.com/phasync/swerve) | Nothing to do: Swerve installs the extension into the project on first start and runs on `vendor/bin/php`. |
+| Anything else | `php -d extension=/path/to/phasync.so your-app.php` |
+
+Check that it is loaded with `php --ri phasync` (or `vendor/bin/phasync --ri phasync`). The
+extension's major.minor version must match phasync's (phasync 2.1.x uses extension 2.1.x); phasync
+says what to update otherwise. An extension already installed with PIE is used as it is by
+`vendor/bin/phasync` and `ensure_loaded()`.
 
 ---
 
@@ -91,7 +109,7 @@ scheduler needs to make `mysqli`/PDO, `fread`/`fwrite`, `proc_open` and the slee
 functions transparently async. (The `stream_select()` limit itself is being lifted in
 php-src, PR #14452.)
 
-## Build
+## Build from source
 
 ```sh
 phpize
@@ -105,25 +123,6 @@ It builds for PHP 8.3 to 8.6, NTS and ZTS, on Linux and macOS, as a shared exten
 (`ext/phasync`, which needs ext/session too). Under ZTS it runs one PHP thread per process (the CLI, Docker's
 ZTS images); several PHP threads in one process (FrankenPHP, ext/parallel) are untested. `phasync_arginfo.h` is maintained by hand
 (`Makefile.frag` keeps make from regenerating it): never regenerate it with `gen_stub`.
-
-## Install
-
-**PIE** installs the extension and enables it in `php.ini`, for every SAPI (a prebuilt binary from the release for PHP 8.3–8.6 NTS and ZTS on Linux x86_64/arm64 glibc/musl and macOS arm64/x86_64, built from source otherwise):
-
-```sh
-pie install phasync/ext-phasync
-```
-
-**With phasync** — `composer require phasync/phasync` carries prebuilt binaries (PHP 8.3–8.6 NTS and ZTS, Linux
-x86_64/aarch64 glibc/musl, macOS arm64/x86_64) on its release tags. `vendor/bin/phasync script.php` runs
-PHP with the matching one loaded, and `phasync\ext\ensure_loaded()` loads it into a running CLI
-script. Both use an extension that is already installed (PIE, `php.ini`) as it is.
-
-**By hand**, from anywhere on disk:
-
-```sh
-php -d extension=/path/to/phasync.so your-app.php
-```
 
 ## API
 
