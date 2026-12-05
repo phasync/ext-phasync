@@ -22,7 +22,7 @@ function norm($v) {
 }
 function run(Closure $f): string {
     error_clear_last();
-    try { $r = $f(); } catch (Throwable $e) { return get_class($e) . ': ' . $e->getMessage(); }
+    try { $r = @$f(); } catch (Throwable $e) { return get_class($e) . ': ' . $e->getMessage(); }
     $w = error_get_last()['message'] ?? '';
     return json_encode(norm($r)) . ($w !== '' ? ' + warning: ' . preg_replace('/^.*?\(\): /', '', $w) : '');
 }
@@ -48,11 +48,17 @@ $cases = [
     'dns_check_record'   => fn() => dns_check_record('php.net', 'A'),
     'dns_get_mx'         => function () { $ok = dns_get_mx('php.net', $mx); return [$ok, count($mx) > 0]; },
 ];
+// These are live queries: a resolver's passing failure ("temporary server error") on one side is
+// not a difference of ours, so such a pair is asked again; a difference that stays still fails.
 foreach ($cases as $name => $f) {
-    $native = run($f);
-    $ext = null;
-    $body = function () use ($f, &$ext) { $ext = run($f); };    // outside the arrow fn
-    $loop->runAll($body);
+    for ($try = 0; $try < 3; $try++) {
+        $native = run($f);
+        $ext = null;
+        $body = function () use ($f, &$ext) { $ext = run($f); };    // outside the arrow fn
+        $loop->runAll($body);
+        if ($native === $ext || !preg_match('/temporary server error|try again/i', $native . $ext)) break;
+        usleep(200000);
+    }
     printf("%-20s %s\n", $name, $native === $ext ? 'same' : "DIFF\n  native=$native\n  ext   =$ext");
 }
 var_dump($loop->parks >= 12);            // the queries went through the pool
