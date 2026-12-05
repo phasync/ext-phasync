@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the 48 per-ABI binaries (PHP 8.3-8.6, NTS and ZTS, six platforms) from the commit this runs on, and publishes them (as .so, and as the zips PIE downloads) with their
+# Builds the 48 per-ABI binaries (PHP 8.3-8.6, NTS and ZTS, six platforms) from the commit this runs on, and publishes them (as .so, and as the .tgz archives PIE downloads) with their
 # SHA256SUMS and licences as the GitHub Release of tag `version` (created at that commit).
 # PHP_PHASYNC_VERSION in phasync_php.h must equal `version`. Nothing here writes to any other
 # repository: phasync's tools/bundle-ext pulls a release's binaries into a phasync release tag.
@@ -159,7 +159,9 @@ jobs:
           test "$n" -eq 48 || { echo "::error::expected 48 binaries, got $n"; exit 1; }
           for f in *.so; do grep -aqF "$VERSION" "$f" || { echo "::error::$f does not carry $VERSION"; exit 1; }; done
           # The same binaries as PIE's pre-packaged-binary assets (composer.json download-url-method):
-          # php_<name>-<version>_php<X.Y>-<arch>-<os>-<libc>-<nts|zts>.zip, with <name>.so at the root of the zip
+          # php_<name>-<version>_php<X.Y>-<arch>-<os>-<libc>-<nts|zts>.tgz, with <name>.so at the root.
+          # .tgz, not .zip: PIE unpacks a .tgz with PharData, a .zip only with ext-zip or unzip, which
+          # the official Docker images lack (PIE 1.6 then builds from source instead)
           for f in phasync-*.so; do
             IFS=- read -r _ php ts arch libc <<EOF
           ${f%.so}
@@ -167,13 +169,13 @@ jobs:
             os=linux; [ "$libc" = darwin ] && { os=darwin; libc=bsdlibc; }
             [ "$arch" = aarch64 ] && arch=arm64
             mkdir z; cp "$f" z/phasync.so
-            (cd z && zip -q "../php_phasync-${VERSION}_php${php}-${arch}-${os}-${libc}-${ts}.zip" phasync.so)
+            tar -czf "php_phasync-${VERSION}_php${php}-${arch}-${os}-${libc}-${ts}.tgz" -C z phasync.so
             rm -r z
           done
-          test "$(ls php_phasync-*.zip | wc -l)" -eq 48
+          test "$(ls php_phasync-*.tgz | wc -l)" -eq 48
           cp ../LICENSE LICENSE
           cp ../LICENSE.php-src LICENSE.php-src
-          sha256sum *.so *.zip LICENSE LICENSE.php-src > SHA256SUMS
+          sha256sum *.so *.tgz LICENSE LICENSE.php-src > SHA256SUMS
 
       - name: Build provenance (public repositories)
         if: ${{ !inputs.dry_run && github.event.repository.visibility == 'public' }}
@@ -188,7 +190,7 @@ jobs:
           pre=; case "$VERSION" in *-*) pre=--prerelease;; esac
           gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" $pre \
             --notes "Prebuilt binaries for PHP 8.3-8.6, NTS and ZTS: Linux x86_64/aarch64 (glibc, musl) and macOS arm64/x86_64. Check them with SHA256SUMS." \
-            dist/*.so dist/*.zip dist/SHA256SUMS dist/LICENSE dist/LICENSE.php-src
+            dist/*.so dist/*.tgz dist/SHA256SUMS dist/LICENSE dist/LICENSE.php-src
 
       - name: Keep the binaries (dry run)
         if: ${{ inputs.dry_run }}
