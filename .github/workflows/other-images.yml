@@ -1,0 +1,90 @@
+name: Release build on other images
+
+# The release-style binary on other official images and distribution PHPs (tools/check-other-images.sh).
+# Heavy, and it pulls ~50 images: on pull requests that change the C sources or the build, before a
+# release (release.yml calls it), weekly (the images move), and by hand. Not on every push.
+on:
+  pull_request:
+    paths: ['**.c', '**.h', config.m4, 'scope/**', tools/check-other-images.sh, tools/exports.map, .github/workflows/other-images.yml]
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  other-images:
+    # The release's binaries are built on each minor's latest Debian 12 (or Alpine) image and run on
+    # all of its images and on distributions' PHP. Built that way here, then loaded with every symbol
+    # resolved at once (LD_BIND_NOW) and smoke-tested, with the bundled ext-scope's session tests, on
+    # each minor's first and current official images, NTS and ZTS, glibc and musl, and on Ubuntu's
+    # and Debian's PHP. Found: preadv2 (musl 1.2.5 only: Alpine < 3.20 could not load phasync.so),
+    # and ext-scope's session globals size check (per-scope sessions off on PHP 8.3.0-8.3.35).
+    name: Release build on ${{ matrix.run }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ github.event_name == 'schedule' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { minor: '8.3', run: 8.3.0-cli }
+          - { minor: '8.3', run: 8.3.0-zts }
+          - { minor: '8.3', run: 8.3-cli }
+          - { minor: '8.3', run: 8.3-zts }
+          - { minor: '8.3', run: 8.3.0-cli-alpine }
+          - { minor: '8.3', run: 8.3-cli-alpine }
+          - { minor: '8.3', run: 'ubuntu:24.04' }
+          - { minor: '8.4', run: 8.4.1-cli }
+          - { minor: '8.4', run: 8.4.1-zts }
+          - { minor: '8.4', run: 8.4-cli }
+          - { minor: '8.4', run: 8.4-zts }
+          - { minor: '8.4', run: 8.4.1-cli-alpine }
+          - { minor: '8.4', run: 8.4-cli-alpine }
+          - { minor: '8.4', run: 'debian:trixie' }
+          - { minor: '8.5', run: 8.5.0-cli }
+          - { minor: '8.5', run: 8.5.0-zts }
+          - { minor: '8.5', run: 8.5-cli }
+          - { minor: '8.5', run: 8.5-zts }
+          - { minor: '8.5', run: 8.5.0-cli-alpine }
+          - { minor: '8.5', run: 8.5-cli-alpine }
+          - { minor: '8.6', run: 8.6.0-nts }
+          - { minor: '8.6', run: 8.6.0-zts }
+          - { minor: '8.6', run: 8.6-nts }
+          - { minor: '8.6', run: 8.6-zts }
+          - { minor: '8.6', run: 8.6.0-nts-alpine }
+          - { minor: '8.6', run: 8.6-nts-alpine }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tools/check-other-images.sh ${{ matrix.minor }} '${{ matrix.run }}'
+      - name: Passed
+        run: 'true'
+
+  # A scheduled run reports a problem once: its jobs do not fail the run (continue-on-error on
+  # schedule), and this fails only when they did not all pass and the last scheduled run's did.
+  # Every checked job ends with a step named "Passed", which runs only when all before it passed.
+  verdict:
+    if: always() && github.event_name == 'schedule'
+    needs: [other-images]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          passed() {  # run id: every job but this one reached its "Passed" step
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name != "verdict") | [.steps[] | select(.name == "Passed" and .conclusion == "success")] | length > 0] | all' | grep -qx true
+          }
+          passed "$GITHUB_RUN_ID" && exit 0
+          wf=$(basename "${WORKFLOW_REF%@*}")
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?event=schedule&status=completed&per_page=1" --jq '.workflow_runs[0].id // empty')
+          if [ -n "$prev" ] && ! passed "$prev"; then
+            echo "::warning::Still failing, as the last scheduled run ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$prev) did, which reported it."
+            exit 0
+          fi
+          echo "::error::A job of this run failed (above). Later scheduled runs stay quiet while it keeps failing."
+          exit 1
