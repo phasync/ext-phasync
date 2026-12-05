@@ -127,10 +127,12 @@ static void scope_slots_free(void **slots)
 
 /* The default timezone and locale of a scope that is not the applied one (secondary vote B).
  * The timezone is ext/date's SCOPE_DATEG()->timezone (the string date_default_timezone_set() writes;
- * NULL: fall back to the date.timezone ini), owned by the holder. The locale is the value of the
- * ini entry intl.default_locale, which is what Locale::setDefault() writes. */
+ * NULL: fall back to the date.timezone ini), owned by the holder, and the scope's own value of the
+ * date.timezone ini. The locale is the value of the ini entry intl.default_locale, which is what
+ * Locale::setDefault() writes. Nothing a scope does to them reaches another scope. */
 typedef struct {
 	char *tz;
+	zend_string *tzi;
 	zend_string *loc;
 	bool ready;
 } scope_tl;
@@ -192,6 +194,8 @@ ZEND_BEGIN_MODULE_GLOBALS(scope)
 	const ps_module *sess_real; /* while session_start() runs through a lock check: the real save handler */
 	scope_tl root_tl;       /* the root scope's timezone and locale while another scope is applied */
 	zend_ini_entry *loc_ini; /* intl.default_locale; NULL when intl is not loaded */
+	zend_ini_entry *tz_ini;  /* date.timezone */
+	zend_string *tz_initial; /* the date.timezone ini a new scope starts with: its value at RINIT */
 	zend_string *loc_initial; /* the locale a new scope starts with: the ini value, or ICU's default at RINIT if unset */
 	zval root_sg[SCOPE_SG_N]; /* the root scope's request superglobals while another scope is applied */
 	char *root_state;       /* the globals' own state while a scope's is applied */
@@ -570,6 +574,9 @@ static void scope_tl_free(scope_tl *t)
 	if (t->tz) {
 		efree(t->tz);
 	}
+	if (t->tzi) {
+		zend_string_release(t->tzi);
+	}
 	if (t->loc) {
 		zend_string_release(t->loc);
 	}
@@ -584,6 +591,13 @@ static void scope_tl_save(scope_tl *t)
 			efree(t->tz);
 		}
 		t->tz = SCOPE_DATEG()->timezone ? estrdup(SCOPE_DATEG()->timezone) : NULL;
+	}
+	if (SCOPE_G(tz_ini) && t->tzi != SCOPE_G(tz_ini)->value) {
+		zend_string *live = SCOPE_G(tz_ini)->value;
+		if (t->tzi) {
+			zend_string_release(t->tzi);
+		}
+		t->tzi = live ? zend_string_copy(live) : NULL;
 	}
 	if (SCOPE_G(loc_ini) && t->loc != SCOPE_G(loc_ini)->value) {
 		zend_string *live = SCOPE_G(loc_ini)->value;
@@ -600,18 +614,23 @@ static void scope_tl_save(scope_tl *t)
 static void scope_tl_init(scope_tl *t)
 {
 	memset(t, 0, sizeof(*t));
+	if (SCOPE_G(tz_initial)) {
+		t->tzi = zend_string_copy(SCOPE_G(tz_initial));
+	}
 	if (SCOPE_G(loc_initial)) {
 		t->loc = zend_string_copy(SCOPE_G(loc_initial));
 	}
 	t->ready = true;
 }
 
-/* RINIT: the locale a new scope starts with. intl.default_locale unset means ICU's process
- * default, which Locale::setDefault() also changes; take its value before any code runs. */
+/* RINIT: the date.timezone ini and the locale a new scope starts with. intl.default_locale
+ * unset means ICU's process default (ext/intl never changes it); take its value before any
+ * code runs. */
 static void scope_tl_startup(void)
 {
 	zend_ini_entry *e = SCOPE_G(loc_ini);
 
+	SCOPE_G(tz_initial) = SCOPE_G(tz_ini) && SCOPE_G(tz_ini)->value ? zend_string_copy(SCOPE_G(tz_ini)->value) : NULL;
 	SCOPE_G(loc_initial) = NULL;
 	if (e == NULL) {
 		return;
@@ -645,6 +664,25 @@ void scope_tl_swap(scope_tl *from, scope_tl *to)
 		efree(from->tz);
 	}
 	from->tz = tz;   /* the outgoing scope's string is now owned by its holder */
+	/* The date.timezone ini follows the scope too, so that ini_set() in one scope does not
+	 * change the timezone of a scope that has not set its own. */
+	if (SCOPE_G(tz_ini)) {
+		zend_string *live = SCOPE_G(tz_ini)->value;
+		zend_string *want = to->tzi;
+		if (from->tzi != live) {
+			if (from->tzi) {
+				zend_string_release(from->tzi);
+			}
+			from->tzi = live ? zend_string_copy(live) : NULL;
+		}
+		if (want == live || (want && live && zend_string_equals(want, live))) {
+			/* the same value: nothing to apply */
+		} else if (want) {
+			zend_alter_ini_entry(SCOPE_G(tz_ini)->name, want, PHP_INI_USER, PHP_INI_STAGE_RUNTIME);
+		} else {
+			zend_restore_ini_entry(SCOPE_G(tz_ini)->name, PHP_INI_STAGE_RUNTIME);
+		}
+	}
 	if (SCOPE_G(loc_ini)) {
 		zend_string *live = SCOPE_G(loc_ini)->value;
 		zend_string *want = to->loc;
@@ -2308,6 +2346,8 @@ static PHP_RINIT_FUNCTION(scope)
 
 	/* looked up per request: under ZTS every thread has its own ini table */
 	SCOPE_G(loc_ini) = zend_hash_str_find_ptr(EG(ini_directives), ZEND_STRL("intl.default_locale"));
+	SCOPE_G(tz_ini) = zend_hash_str_find_ptr(EG(ini_directives), ZEND_STRL("date.timezone"));
+	SCOPE_G(tz_initial) = NULL;
 	ZVAL_NULL(&null);
 	ZVAL_ARR(&SCOPE_G(main), scope_array_new(&null));
 	SCOPE_G(cur) = Z_ARR(SCOPE_G(main));
@@ -2373,6 +2413,10 @@ static PHP_RSHUTDOWN_FUNCTION(scope)
 		SCOPE_G(root_state) = NULL;
 	}
 	scope_tl_free(&SCOPE_G(root_tl));
+	if (SCOPE_G(tz_initial)) {
+		zend_string_release(SCOPE_G(tz_initial));
+		SCOPE_G(tz_initial) = NULL;
+	}
 	if (SCOPE_G(loc_initial)) {
 		zend_string_release(SCOPE_G(loc_initial));
 		SCOPE_G(loc_initial) = NULL;
