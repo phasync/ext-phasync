@@ -13,6 +13,23 @@ php_socket_t phasync_stream_fd(php_stream *stream)
 	return fd;
 }
 
+/* The descriptor under the stream's ops, filters or not. php_stream_cast() refuses
+ * a stream with filters (stream_filter_append(), the dechunk filter of an http://
+ * response), which left every read of a filtered stream native, blocking the
+ * process (phasync/swerve#118), and its close unable to deregister it. The ops
+ * and the poller work below the filters, on the descriptor itself; what PHP
+ * functions accept (stream_select() refuses a filtered stream) stays as
+ * phasync_stream_fd() says. */
+php_socket_t phasync_stream_raw_fd(php_stream *stream)
+{
+	php_socket_t fd = -1;
+
+	if (stream->ops->cast == NULL || stream->ops->cast(stream, PHP_STREAM_AS_FD_FOR_SELECT, (void **) &fd) != SUCCESS) {
+		return -1;
+	}
+	return fd;
+}
+
 /* PHP destroys a fiber dropped while suspended by resuming it once to unwind it:
  * its finally blocks and destructors run, and it can no longer suspend
  * (Fiber::suspend() throws). A wait there must not reach the loop at all. */
@@ -476,6 +493,7 @@ static int phasync_cooperate(int dir, php_stream *stream, php_socket_t fd, doubl
 
 /* ---- wrapped stream ops (shared across socket + pipe originals) ----------- */
 
+
 static phasync_hook_entry *phasync_entry(php_stream *stream)
 {
 	return zend_hash_index_find_ptr(&PHASYNC_G(hooked), (zend_ulong) (uintptr_t) stream);
@@ -655,7 +673,7 @@ static ssize_t phasync_send_nowait(php_socket_t fd, const char *buf, size_t coun
 static ssize_t phasync_wrapped_read(php_stream *stream, char *buf, size_t count)
 {
 	const php_stream_ops *orig = PHASYNC_ORIG(stream);
-	php_socket_t fd = phasync_stream_fd(stream);
+	php_socket_t fd = phasync_stream_raw_fd(stream);
 	int dir = phasync_reading();
 	int flags;
 	bool is_sock;
@@ -705,7 +723,7 @@ static ssize_t phasync_wrapped_read(php_stream *stream, char *buf, size_t count)
 static ssize_t phasync_wrapped_write(php_stream *stream, const char *buf, size_t count)
 {
 	const php_stream_ops *orig = PHASYNC_ORIG(stream);
-	php_socket_t fd = phasync_stream_fd(stream);
+	php_socket_t fd = phasync_stream_raw_fd(stream);
 	int dir = phasync_writing();
 	int flags;
 	bool is_sock, turned = false;
@@ -1216,7 +1234,7 @@ static int phasync_connect_cooperative(php_stream *stream, php_stream_xport_para
  * Out-of-band data goes straight to the original. */
 static int phasync_xport_io_cooperative(php_stream *stream, php_stream_xport_param *xp, int option, int value)
 {
-	php_socket_t fd = phasync_stream_fd(stream);
+	php_socket_t fd = phasync_stream_raw_fd(stream);
 	int flags = phasync_fd_flags(fd);
 	int dir = xp->op == STREAM_XPORT_OP_RECV ? PHASYNC_READ : PHASYNC_WRITE;
 
@@ -1349,7 +1367,7 @@ static int phasync_wrapped_close(php_stream *stream, int close_handle)
 			 * duping /dev/null over it (the fd stays valid for fclose()), so a
 			 * child still using the pipe gets EOF/EPIPE instead of blocking. */
 			int dir = phasync_reading();
-			php_socket_t fd = phasync_stream_fd(stream);
+			php_socket_t fd = phasync_stream_raw_fd(stream);
 			int devnull;
 			if (close_handle && dir && EG(active_fiber) && fd != -1
 			 && (devnull = open("/dev/null", O_RDWR | O_CLOEXEC)) >= 0) {

@@ -21,6 +21,7 @@ ZEND_FUNCTION(phasync_ext_io_stats);   /* phasync\ext\io_stats(), in the module'
 
 /* A stream's fd; an internal function by name. */
 PHASYNC_SUSP_API php_socket_t phasync_stream_fd(php_stream *stream);
+PHASYNC_SUSP_API php_socket_t phasync_stream_raw_fd(php_stream *stream);
 PHASYNC_SUSP_API zend_internal_function *phasync_find_ifunc(const char *name, size_t len);
 /* The one exported symbol: the registered header callback's slot, which ext-swerve's sapi() keeps per
  * request (it finds it with dlsym() on this module's handle). */
