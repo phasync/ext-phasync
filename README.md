@@ -24,7 +24,7 @@ depends on where the code runs:
 | Where the code runs | How the extension gets loaded |
 |---|---|
 | A CLI script in a project using phasync | `vendor/bin/phasync script.php` instead of `php script.php`: it loads the binary that ships in phasync's package (PHP processes the script starts load it too). Or call `phasync\ext\ensure_loaded();` first thing in the script. |
-| PHP-FPM, Apache mod_php, or every CLI run | `pie install phasync/ext-phasync` ([PIE](https://github.com/php/pie)) downloads the prebuilt binary for your PHP and enables it in `php.ini`; it builds from source only where no binary fits. PIE may first say build tools are missing: they are only needed for that build. |
+| PHP-FPM, Apache mod_php, or every CLI run | `pie install phasync/ext-phasync` ([PIE](https://github.com/php/pie)) downloads the prebuilt binary for your PHP and enables it in `php.ini`; it builds from source only where no binary fits. PIE may first say build tools are missing: they are only needed for that build. The 2.1.0 binaries are `.zip` files, which PIE opens only with `unzip` or ext-zip: on the official Docker images, `apt-get install -y unzip` first, or PIE builds from source. |
 | [Swerve](https://github.com/phasync/swerve) | Nothing to do: Swerve installs the extension into the project on first start and runs on `vendor/bin/php`. |
 | Anything else | `php -d extension=/path/to/phasync.so your-app.php` |
 
@@ -468,7 +468,7 @@ handshake itself cooperates.
 
 Linux (epoll, eventfd) and macOS (kqueue); POSIX threads.
 
-The request side of a web server written in PHP (`sapi()`, `run_next()`, `include_global()`, the memo, the stat cache, the GC grace) lives in [ext-swerve](https://github.com/phasync/ext-swerve), which loads after this extension. Until 2.0.9 it was part of it.
+The request side of a web server written in PHP (`sapi()`, `run_next()`, `include_global()`, the memo, the stat cache, the GC grace) lives in [ext-swerve](https://github.com/phasync/ext-swerve), which loads after this extension. Up to 2.0.x it was part of this extension; 2.1.0 moved it out.
 
 ## License
 
