@@ -21,55 +21,6 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends autoconf >/dev/null
       - run: tools/check-static-build.sh ${{ matrix.php }} "$RUNNER_TEMP/php"
 
-  other-images:
-    # The release's binaries are built on each minor's latest Debian 12 (or Alpine) image and run on
-    # all of its images and on distributions' PHP. Built that way here, then loaded with every symbol
-    # resolved at once (LD_BIND_NOW) and smoke-tested, with the bundled ext-scope's session tests, on
-    # each minor's first and current official images, NTS and ZTS, glibc and musl, and on Ubuntu's
-    # and Debian's PHP. Found: preadv2 (musl 1.2.5 only: Alpine < 3.20 could not load phasync.so),
-    # and ext-scope's session globals size check (per-scope sessions off on PHP 8.3.0-8.3.35).
-    name: Release build on ${{ matrix.run }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { minor: '8.3', run: 8.3.0-cli }
-          - { minor: '8.3', run: 8.3.0-zts }
-          - { minor: '8.3', run: 8.3-cli }
-          - { minor: '8.3', run: 8.3-zts }
-          - { minor: '8.3', run: 8.3.0-cli-alpine }
-          - { minor: '8.3', run: 8.3-cli-alpine }
-          - { minor: '8.3', run: 'ubuntu:24.04' }
-          - { minor: '8.4', run: 8.4.1-cli }
-          - { minor: '8.4', run: 8.4.1-zts }
-          - { minor: '8.4', run: 8.4-cli }
-          - { minor: '8.4', run: 8.4-zts }
-          - { minor: '8.4', run: 8.4.1-cli-alpine }
-          - { minor: '8.4', run: 8.4-cli-alpine }
-          - { minor: '8.4', run: 'debian:trixie' }
-          - { minor: '8.5', run: 8.5.0-cli }
-          - { minor: '8.5', run: 8.5.0-zts }
-          - { minor: '8.5', run: 8.5-cli }
-          - { minor: '8.5', run: 8.5-zts }
-          - { minor: '8.5', run: 8.5.0-cli-alpine }
-          - { minor: '8.5', run: 8.5-cli-alpine }
-          - { minor: '8.6', run: 8.6.0-nts }
-          - { minor: '8.6', run: 8.6.0-zts }
-          - { minor: '8.6', run: 8.6-nts }
-          - { minor: '8.6', run: 8.6-zts }
-          - { minor: '8.6', run: 8.6.0-nts-alpine }
-          - { minor: '8.6', run: 8.6-nts-alpine }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Pull the images (retried; Docker Hub may refuse for a while)
-        run: |
-          run='${{ matrix.run }}'; case "$run" in *:*) img=$run;; *) img=php:$run;; esac
-          case "$run" in *-alpine) libc=alpine;; *) libc=bookworm;; esac
-          case "$run" in *zts*) v=zts;; *nts*) v=nts;; *) v=cli;; esac
-          for i in $(seq 1 5); do docker pull -q "$img" && docker pull -q "php:${{ matrix.minor }}-$v-$libc" && exit 0; sleep 30; done; exit 1
-      - run: tools/check-other-images.sh ${{ matrix.minor }} '${{ matrix.run }}'
-
   build-test:
     name: PHP ${{ matrix.php }} ${{ matrix.ts }}
     runs-on: ubuntu-latest
@@ -108,9 +59,12 @@ jobs:
 
       - name: PHP extensions and tools
         run: |
-          apt-get update -q && apt-get install -y -q --no-install-recommends git unzip libxml2-dev libpq-dev libsqlite3-dev postgresql-client >/dev/null
+          for i in 1 2 3; do   # the mirrors: retried
+            apt-get update -q && apt-get install -y -q --no-install-recommends git unzip libxml2-dev libpq-dev libsqlite3-dev postgresql-client >/dev/null && break
+            [ $i = 3 ] && exit 1; sleep 20
+          done
           docker-php-ext-install -j"$(nproc)" mysqli pdo_mysql pgsql pdo_pgsql sockets pcntl sysvsem sysvmsg >/dev/null
-          curl -sS https://getcomposer.org/installer | php -- --quiet --install-dir=/usr/local/bin --filename=composer
+          for i in 1 2 3; do curl -fsS https://getcomposer.org/installer | php -- --quiet --install-dir=/usr/local/bin --filename=composer && break; [ $i = 3 ] && exit 1; sleep 20; done
 
       - name: PostgreSQL over TLS (tests/pgsql_tls.phpt)
         env: { PGPASSWORD: test }
@@ -179,7 +133,8 @@ jobs:
         run: |
           # Swoole's default build needs OpenSSL and Brotli; it asks for options, the defaults are fine
           apt-get install -y -qq libssl-dev libbrotli-dev >/dev/null
-          yes '' | pecl install -f swoole > swoole-build.log 2>&1 || { tail -20 swoole-build.log; exit 1; }
+          for i in 1 2 3; do pecl download swoole >/dev/null && break; [ $i = 3 ] && exit 1; sleep 30; done   # PECL: retried
+          yes '' | pecl install -f swoole-*.tgz > swoole-build.log 2>&1 || { tail -20 swoole-build.log; exit 1; }
           TEST_PHP_ARGS="--show-diff -d extension=$(php-config --extension-dir)/swoole.so" make test TESTS="tests/swoole_coroutine_frame.phpt" | tee swoole.log
           grep -Eq '^Tests passed +: +1 ' swoole.log
 
@@ -188,13 +143,13 @@ jobs:
           # an API change lands on both repos under one branch name: test the pair
           BRANCH="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
           git ls-remote --exit-code --heads https://github.com/phasync/phasync.git "$BRANCH" >/dev/null || BRANCH=main
-          git clone -q --depth 1 -b "$BRANCH" https://github.com/phasync/phasync.git "$RUNNER_TEMP/phasync"
+          for i in 1 2 3; do git clone -q --depth 1 -b "$BRANCH" https://github.com/phasync/phasync.git "$RUNNER_TEMP/phasync" && break; [ $i = 3 ] && exit 1; sleep 20; done
           cd "$RUNNER_TEMP/phasync"
           # Pest's output needs mbstring, which the PHP 8.6 images leave out
           if ! php -m | grep -qx mbstring; then
             apt-get update -qq && apt-get install -y -qq libonig-dev >/dev/null && docker-php-ext-install mbstring >/dev/null
           fi
-          composer install -q --no-interaction --no-progress
+          for i in 1 2 3; do composer install -q --no-interaction --no-progress && break; [ $i = 3 ] && exit 1; sleep 30; done
           mkdir -p "$RUNNER_TEMP/ini" && echo "extension=$GITHUB_WORKSPACE/modules/phasync.so" > "$RUNNER_TEMP/ini/phasync.ini"
           PHP_INI_SCAN_DIR=":$RUNNER_TEMP/ini" php -r 'exit(extension_loaded("phasync") ? 0 : 1);'
           # RT-1 is timing-flaky on these runners, with or without the extension (phasync/phasync#90)

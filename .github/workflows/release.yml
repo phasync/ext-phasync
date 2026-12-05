@@ -125,9 +125,15 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "${{ env.ART }}", path: "${{ env.ART }}", if-no-files-found: error }
 
+  other-images:   # the binaries' sources built as below, loaded and smoke-tested on the other images first
+    uses: ./.github/workflows/other-images.yml
+    permissions:
+      contents: read
+      actions: read   # its verdict job (scheduled runs only) reads earlier runs
+
   publish:
     name: GitHub Release ${{ inputs.version }}
-    needs: [build-glibc, build-musl, build-darwin]
+    needs: [build-glibc, build-musl, build-darwin, other-images]
     runs-on: ubuntu-latest
     permissions:
       contents: write       # the tag and the release
