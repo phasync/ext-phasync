@@ -43,9 +43,21 @@ from inside one: `Scope::getRootScope()->run(fn() => /* start the service */)`.
 
 ## Unreleased
 
+Per-scope sessions work on every patch release of a PHP minor. They were used only when ext/session's globals had
+exactly the size of the PHP the extension was built with, and PHP 8.3.36, 8.4.24, 8.4.27, 8.5.9 and 8.5.12 added
+fields: a binary built on a later patch turned them off, silently, on the earlier ones, and `$_SESSION` was then
+shared between scopes. Per-scope sessions are now used where ext/session's layout is one checked against PHP's
+release tags (`scope_ps_checked[]` in scope.c, made with `tools/session-layout.sh`): up to the newest patch
+checked, and a newer patch whose globals have the same size. Anything else turns them off with a startup warning
+that says why, instead of reading fields at offsets that may have moved.
+
 `ini_set('date.timezone')` inside a scope now changes only that scope, as `ini_set('intl.default_locale')` already
 did: before, it changed the timezone of every scope that had not set its own, and the root's. A new scope starts with
 the `date.timezone` the request started with, not with a value the root has set since.
+
+## Release 0.6.2
+
+PHP 8.6 support.
 
 ## Release 0.6.1
 
