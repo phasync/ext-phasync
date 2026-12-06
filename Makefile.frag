@@ -1,6 +1,5 @@
-# phasync_arginfo.h and suspension/suspension_arginfo.h are maintained by hand (see its header; PHP 8.3 needs what gen_stub
-# doesn't emit): never regenerate it from their .stub.php, whatever the mtimes.
-$(srcdir)/phasync_arginfo.h:
-	@:
-$(srcdir)/suspension/suspension_arginfo.h:
-	@:
+# scope_arginfo.h is maintained by hand; never regenerate it from scope.stub.php.
+scope_arginfo.h:
+
+$(srcdir)/scope_arginfo.h:
+

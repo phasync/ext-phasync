@@ -1,475 +1,385 @@
-# ext-phasync
+# fiber-interop/ext-scope
 
-[![CI](https://github.com/phasync/ext-phasync/actions/workflows/ci.yml/badge.svg)](https://github.com/phasync/ext-phasync/actions/workflows/ci.yml)
+The `Scope` class from the [PHP RFC: Scope](https://wiki.php.net/rfc/scope), as an extension for
+PHP 8.2 and later. A userland polyfill with the same class is `fiber-interop/scope`.
 
-**Make the PHP you already have cooperate.** Inside a [phasync](https://github.com/phasync/phasync)
-coroutine, a MySQL query through PDO, a Guzzle request or a `file_get_contents()` call waits as a coroutine
-instead of blocking the process, and returns exactly what PHP would have returned. No new client
-libraries, no changes to your code:
+A `Scope` identifies the logical operation running code belongs to, such as an HTTP request, a
+queued job or a transaction, and keeps that identity across fibers and generators. Service
+containers can key request-scoped services by it, and libraries can keep per-operation state
+without depending on a particular event loop.
 
-- **Under PHP-FPM**, one request overlaps its database queries, API calls and file work.
-- **Under [swerve](https://github.com/phasync/swerve)**, a worker keeps thousands of connections
-  busy, waiting on them with epoll: at 50,000 connections a hello-world server handled 2 to 4
-  times as many requests per second as with PHP's own `stream_select()`.
+```php
+final class Scope
+{
+    public function __construct() {}
+    public function run(callable $callback, mixed ...$args): mixed {}
+    public function bind(Closure $closure): Closure {}
+    public static function getCurrent(): Scope {}
+    public static function getRootScope(): Scope {}
+}
 
-MIT, no dependencies: [the Ennerd philosophy](PHILOSOPHY.md).
+Generator::getScope(): Scope;   // added by the extension
+```
+
+```php
+$scope = new Scope();
+$scope->run(function () {
+    Scope::getCurrent();          // $scope
+    $fiber = new Fiber(function () {
+        Scope::getCurrent();      // $scope: a fiber runs in the scope it is started in
+    });
+    $fiber->start();
+});
+Scope::getCurrent();              // Scope::getRootScope()
+
+$fiber = new Fiber($scope->bind($work));   // runs in $scope, whoever starts it
+```
+
+The root scope is one object for the whole request (process, on the CLI). It is current in
+`{main}` outside any `run()`, in fibers started there and in generators created there, so
+`getCurrent()` and `Generator::getScope()` never return `null`. "Am I inside an operation" is
+`Scope::getCurrent() !== Scope::getRootScope()`. To start something that belongs to no request
+from inside one: `Scope::getRootScope()->run(fn() => /* start the service */)`.
+
+## Unreleased
+
+Per-scope sessions work on every patch release of a PHP minor. They were used only when ext/session's globals had
+exactly the size of the PHP the extension was built with, and PHP 8.3.36, 8.4.24, 8.4.27, 8.5.9 and 8.5.12 added
+fields: a binary built on a later patch turned them off, silently, on the earlier ones, and `$_SESSION` was then
+shared between scopes. Per-scope sessions are now used where ext/session's layout is one checked against PHP's
+release tags (`scope_ps_checked[]` in scope.c, made with `tools/session-layout.sh`): up to the newest patch
+checked, and a newer patch whose globals have the same size. Anything else turns them off with a startup warning
+that says why, instead of reading fields at offsets that may have moved.
+
+`ini_set('date.timezone')` inside a scope now changes only that scope, as `ini_set('intl.default_locale')` already
+did: before, it changed the timezone of every scope that had not set its own, and the root's. A new scope starts with
+the `date.timezone` the request started with, not with a value the root has set since.
+
+## Release 0.6.2
+
+PHP 8.6 support.
+
+## Release 0.6.1
+
+Fixes a hang on PHP 8.2 to 8.4: `unset()` of a request superglobal inside a scope, with `$_REQUEST` also set,
+corrupted the global symbol table's hash chain, and the next lookup looped forever. The swap copied the whole
+bucket `zval`, including the chain link PHP keeps in it, instead of only the value. A new scope still starts empty,
+as in 0.6.0.
+
+## Release 0.6.0
+
+0.6.0 implements the fiber rule of the Scope RFC 0.10: every stack frame gets its scope when it is created, and
+`$fiber->start()` is an ordinary call, so a fiber's first frame gets the scope current where `start()` is called.
+Constructing a fiber creates no frame and captures nothing. Once started, a fiber keeps its scope (and any `run()`
+active in it) while it is suspended, whoever resumes it, as before. `new Fiber($scope->bind($fn))` gives a fiber a
+fixed scope, whoever starts it. A fiber that has finished no longer keeps the scope it ran in alive.
+
+`Fiber::getScope()` is removed; `Generator::getScope()` stays, and generators are unchanged. Code that constructs a
+fiber inside `$scope->run()` and starts it outside, expecting it to run in `$scope`, must bind its closure or start it
+inside `run()`.
+
+## Release 0.5.0
+
+0.5.0 adds `Scope::__run_without()`, which is not part of the RFC: an event loop running in a scope of its own keeps
+that scope out of the state switching (see below). Switching is cheaper: the superglobals are moved between the
+symbol table and the scopes without being compared (copy-on-write makes the entry hold the outgoing scope's current
+array), the per-fiber bookkeeping skips its hash table when a fiber goes back to the scope it came from, and a
+missing `$_SESSION` costs no lookup. A fiber resumed from the root into another scope went from about 83 ns to about
+66 ns of extra cost per switch (PHP 8.5, `php -n`). Fixes:
+
+- C code reading the request arrays (`ob_gzhandler()`'s Accept-Encoding lookup, browscap, ext/session) crashed when a
+  scope had made a superglobal a reference (`$s = &$_SERVER`) or a non-array (`$_SERVER = 1`) before a switch;
+- a new scope dropped a save handler module another extension had put in place of ext/session's own of the same name
+  (ext-phasync's cooperative `files` handler), so `session_start()` inside a scope blocked the process on a lock
+  another process held;
+- a superglobal deleted from the end of the symbol table, followed by a new global variable in the freed slot, could
+  be taken for the superglobal at the next switch.
+
+## Release 0.4.4
+
+0.4.4 implements the session locking rule of the Scope RFC 0.9.3: a session whose save handler locks it is open in
+one scope of a process at a time, and `session_start()` throws a `RuntimeException` when the session id is open in
+another scope, instead of blocking the whole process on a lock only that scope can release (see the session section
+below).
+
+## Release 0.4.3
+
+0.4.3 builds and works on thread-safe (ZTS) PHP, where it previously did not compile. The session and the locale
+follow the scope there too, and new tests run scopes in several threads at once with the
+[parallel](https://github.com/krakjoe/parallel) extension; CI builds ZTS as well as NTS for PHP 8.2 to 8.5. It also
+fixes `unset($_GET)` (or any of the six) inside a scope, which removed the superglobal from every scope instead of only
+that one. Switching is cheaper: a superglobal that both scopes leave empty is not moved, the session is not moved when
+neither scope has one, and the C-side copies of the request arrays are updated without feeding the cycle collector. A
+fiber resumed from the root into another scope went from about 322 ns to about 260 ns (PHP 8.5, opcache on, JIT off);
+within one scope nothing changed.
+
+## Release 0.4.2
+
+0.4.2 makes the session settings request-wide, as the RFC specifies: `session_name()`, `session_set_cookie_params()`,
+`session_cache_limiter()` and `ini_set()` of `session.*` change them for every scope, and a new scope's save handler is
+the current `session.save_handler`. Only the session itself (its id, status, save handler state and `$_SESSION`) is per
+scope. Switching scopes is also faster: a generator step that crosses scopes went from about 530 ns to about 230 ns
+(PHP 8.5, opcache on, JIT off), and steps within one scope cost what they did.
+
+## Release 0.4.1
+
+0.4.1 fixes a crash in generators whose `finally` block ends with a `yield`, when an exception or a `return`
+enters the block (found by running php-src's tests with the extension loaded: Zend, standard, session, date, intl,
+reflection and SPL now fail the same tests with and without it). The extension also allocates no object until the
+first `Scope` is created, so object ids (`#1`, `spl_object_id()`) are the same as without it in code that never uses
+one. And it fixes the session's end when a scope is destroyed: it now runs in the destructor phase, so user save handlers
+run safely, also when the scope is collected as a cycle or is still alive at request shutdown (this fixes a
+use-after-free when ending the session released the last reference to the scope). `Scope` reports its state to the
+cycle collector, and `$_SESSION` is per scope like the other superglobals.
+
+## Release 0.4.0
+
+0.4.0 implements the Scope RFC 0.9:
+
+- **A new scope starts empty** (vote A): `$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`, `$_REQUEST` and `$_SERVER` are
+  empty arrays in a new `Scope`, instead of copy-on-write copies of its creator's. The root scope keeps the SAPI's
+  arrays; fibers and generators still join the scope they are created in.
+- **The session follows the scope** (vote A, ini `scope.session`): see "Session" below.
+- **Locale and timezone start from ini** (vote B): a new scope starts with the `date.timezone` ini (or its
+  fallback) and the `intl.default_locale` ini, not with its creator's values.
+- **`Scope::bind(Closure $closure): Closure`**: see "bind()" below.
+
+Code that relied on a new scope inheriting its creator's superglobals, timezone or locale must now seed the scope.
+
+## Release 0.3.1
+
+0.3.1 removes the per-call cost of loading the extension: generators now switch scope through calls compiled into generator bodies only, instead of an fcall observer that put every function call on PHP's observed path (#3). Same spec level as 0.3.0.
+
+## Release 0.3.0
+
+0.3.0 is the "Scope spec level": the RFC draft plus both secondary votes. It contains the `Scope` class (`getRootScope()`, `getCurrent()`, `run()`), `Fiber::getScope()` and `Generator::getScope()`, per-scope request superglobals (vote A, ini `scope.superglobals`), per-scope default timezone and locale (vote B, ini `scope.locale_timezone`), and PIE metadata (`composer.json`, `config.m4`). The polyfill `fiber-interop/scope` 0.3.0 implements the same level.
 
 ## Install
 
-PHP 8.3 to 8.6, NTS and ZTS. Prebuilt binaries exist for Linux x86-64 and ARM64 (glibc and musl)
-and macOS (arm64, x86-64). The [phasync library](https://github.com/phasync/phasync)
-(`composer require phasync/phasync`) works without the extension; how the extension gets loaded
-depends on where the code runs:
+- **PIE**: `pie install fiber-interop/scope`
+- **PECL**: `pecl install scope`
+A project that declares its own global `Scope` class cannot install this package.
 
-| Where the code runs | How the extension gets loaded |
-|---|---|
-| A CLI script in a project using phasync | `vendor/bin/phasync script.php` instead of `php script.php`: it loads the binary that ships in phasync's package (PHP processes the script starts load it too). Or call `phasync\ext\ensure_loaded();` first thing in the script. |
-| PHP-FPM, Apache mod_php, or every CLI run | `pie install phasync/ext-phasync` ([PIE](https://github.com/php/pie)) downloads the prebuilt binary for your PHP and enables it in `php.ini`; it builds from source only where no binary fits. PIE may first say build tools are missing: they are only needed for that build. The 2.1.0 binaries are `.zip` files, which PIE opens only with `unzip` or ext-zip: on the official Docker images, `apt-get install -y unzip` first, or PIE builds from source. |
-| [Swerve](https://github.com/phasync/swerve) | Nothing to do: Swerve installs the extension into the project on first start and runs on `vendor/bin/php`. |
-| Anything else | `php -d extension=/path/to/phasync.so your-app.php` |
+## Rules
 
-Check that it is loaded with `php --ri phasync` (or `vendor/bin/phasync --ri phasync`). The
-extension's major.minor version must match phasync's (phasync 2.1.x uses extension 2.1.x); phasync
-says what to update otherwise. An extension already installed with PIE is used as it is by
-`vendor/bin/phasync` and `ensure_loaded()`.
+- `$scope->run($callback)` makes `$scope` current while `$callback` runs, and restores the
+  previous scope afterwards, also on exceptions and fatal errors.
+- A fiber runs in the scope current when `start()` is called (constructing it captures nothing);
+  `new Fiber($scope->bind($fn))` runs in `$scope` whoever starts it. A generator belongs to the
+  scope current when the generator function is called. Wherever either is resumed from, it keeps
+  its scope.
+- Functions and closures run in their caller's scope.
+- The scope never changes within an executing function, except through `run()` calls it makes:
+  across a `yield` or a `Fiber::suspend()`, `Scope::getCurrent()` returns what it returned before.
+- A scope carries no data. Keep per-scope state in a `WeakMap` keyed by the scope; entries go
+  away once the scope is unreachable.
 
----
+The RFC has the full motivation, the rules and prior art in other languages.
 
-A PHP extension that gives [phasync](https://github.com/phasync/phasync) — and any
-fiber-based event loop — transparent async I/O on **PHP 8.3+**, without patching PHP:
+## Request superglobals (secondary vote A)
 
-1. **`phasync\ext\Suspension`** — a loop opts its fibers in with `Suspension::manage()`.
-   A blocking call in one suspends it and throws a `Suspension` out of the
-   `start()`/`resume()` that ran it; the loop waits for its Suspensions with
-   `Suspension::poll()`, on epoll and **not bounded by `FD_SETSIZE`** (the ~1024
-   descriptor ceiling), and resumes each when it is ready. The blocking calls
-   covered:
-   - `tcp://` / `unix://` / `udp://` / `udg://` sockets (incl. `fsockopen`,
-     `stream_socket_client/server`), including `tcp://` connect + its DNS lookup,
-     `stream_socket_accept()`, and `stream_socket_recvfrom()`/`sendto()`
-   - `ssl://` / `tls://` sockets, including the TLS handshake (in `tls://` connect
-     and accept, and `stream_socket_enable_crypto()` on a blocking stream, after
-     which the stream's reads and writes go through TLS)
-   - `stream_select()` and `socket_select()`
-   - ext/sockets: `socket_read()`, `socket_recv()`, `socket_recvfrom()`,
-     `socket_write()`, `socket_send()`, `socket_sendto()`, `socket_accept()`,
-     `socket_connect()` (numeric addresses and unix paths), honouring
-     `SO_RCVTIMEO`/`SO_SNDTIMEO` as native timeouts
-   - `curl_multi_select()`, so curl-multi loops (Guzzle's multi handler) don't block
-     (probed without waiting and slept on between probes, 1ms doubling to 20ms:
-     PHP doesn't expose curl's sockets), and `curl_exec()`, run on a private
-     curl_multi with native results and errors (callbacks run in the coroutine)
-   - php-memcached (PECL `memcached`): every `Memcached` method and the
-     `memcached` session handler wait for the server through the coroutine, with
-     libmemcached's own results and errors (see below)
-   - PostgreSQL (`pg_*()` and PDO pgsql, over libpq): connecting, TLS and every
-     query wait through the coroutine, with libpq's own results and errors
-   - SQLite (SQLite3 and PDO sqlite): a busy database's retries sleep through the
-     loop, and fsync runs on the thread pool (see below)
-   - `sem_acquire()` and `msg_receive()` (their non-blocking forms retried from the
-     loop, so a cancelled wait takes nothing)
-   - `proc_open()` pipes and `proc_close()`; `popen()`/`pclose()`, `shell_exec()`
-     (and backticks), `exec()`, `system()`, `passthru()` — both the output pipe
-     and the wait for the child to exit; `pcntl_waitpid()`/`pcntl_wait()`
-   - `STDIN`/`STDOUT`/`STDERR` and `php://stdin|stdout|stderr` reads and writes
-     on pipes, sockets and ttys; in the CLI also `echo`/`print` to a stdout that
-     would block (each echo stays contiguous, as natively)
-   - `sleep()`, `usleep()`, `time_nanosleep()`, `time_sleep_until()`
-   - `flock()`, `file_put_contents(..., LOCK_EX)`, `SplFileObject::flock()` on a
-     held lock (retried without blocking, sleeping in the coroutine between
-     tries: 1ms, doubling to 20ms — there is no descriptor to wait on)
-   - DNS: `gethostbyname()`, `gethostbynamel()`, `gethostbyaddr()`,
-     `dns_get_record()`, `checkdnsrr()`/`dns_check_record()`, `getmxrr()`/`dns_get_mx()`
-     (via a thread pool)
-   - regular-file reads that would wait for the disk, and reads and writes on
-     network/FUSE mounts, via a thread pool: `fopen()`'d files, `file_get_contents()`, `file_put_contents()`, `file()`, `readfile()`,
-     `fpassthru()`, `copy()`, `stream_copy_to_stream()`, `md5_file()`/`sha1_file()`/
-     `hash_file()`, `SplFileObject` — never `include`/`require`, which must not
-     suspend mid-compile; and on any disk `fsync()`/`fdatasync()` and FIFO `open()`
-   - filesystem metadata and namespace calls on network/FUSE mounts: `stat()`,
-     `lstat()`, `file_exists()`, `is_file()`/`is_dir()`/`is_link()`/`is_readable()`/
-     `is_writable()`/`is_executable()`, `filesize()`/`filemtime()` & co.,
-     `realpath()`, `readlink()`, `linkinfo()`, `scandir()`, `glob()`,
-     `opendir()`/`dir()`, `unlink()`, `rename()`, `mkdir()`, `rmdir()`, `touch()`,
-     `chmod()`/`chown()`/`chgrp()` & `l*` variants, `link()`, `symlink()`,
-     `tempnam()`, `disk_free_space()`/`disk_total_space()`
-     (via a thread pool; see below)
+`$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`, `$_REQUEST` and `$_SERVER` follow the scope:
 
-   The extension performs the real I/O and returns PHP's own results, errors
-   and timeouts. This works because PHP fibers are stackful, so a suspend from
-   inside `fread()`/`SSL_read()` unwinds and resumes correctly.
+- In the root scope they are the SAPI's arrays, so code that never creates a scope sees today's behaviour.
+- A new scope starts with six empty arrays, wherever it is created; whoever creates it seeds them, as a server
+  does for each request. The creator's arrays are not copied.
+- An assignment or write inside a scope changes only that scope's array. Reads see the current scope's array;
+  every fiber and generator of the scope shares it. `$_REQUEST` is an array like the others, not a live merge.
+- `$_SERVER` carries both the request (`REQUEST_URI`, `HTTP_*`, ...) and the environment (`PATH`,
+  `DOCUMENT_ROOT`, ...); both follow the scope the same way, so a new scope's `$_SERVER` starts empty, environment
+  entries included (read what you need from the root's `$_SERVER` before seeding).
+- `$_ENV` describes the process and is not in scope. `$_SESSION` follows the scope's session (below).
 
-## Why
+When the current scope changes (`run()` entering or leaving, a fiber switch, a generator resuming or yielding) the
+six arrays are moved between the scope's storage and the live `EG(symbol_table)` entries, which is where compiled
+`$_GET` accesses read and write, and `PG(http_globals)[TRACK_VARS_*]` is re-pointed at the same array for C code
+such as `filter_input()`. The cost of a switch is six symbol-table lookups and pointer moves; no array is copied.
+With `auto_globals_jit` (the default), `$_SERVER` and `$_REQUEST` are built only when a compiled file first uses
+them. The first scope creation, and every switch, makes the engine build them first, so a file compiled later inside
+a scope can't have its build overwrite the scope's array. Before the first `Scope`, the lazy build is unchanged.
 
-PHP's `stream_select()` fails (warning + `false`) once any watched descriptor exceeds
-`FD_SETSIZE`, and PHP userland has no control over which fd number a stream gets —
-so it is unreliable for programs juggling many streams. `Suspension::poll()` waits on epoll,
-which has no such limit, and the extension adds the interception points a fiber
-scheduler needs to make `mysqli`/PDO, `fread`/`fwrite`, `proc_open` and the sleep
-functions transparently async. (The `stream_select()` limit itself is being lifted in
-php-src, PR #14452.)
+`scope.superglobals` (default `1`, `PHP_INI_SYSTEM`) turns this off, so the vote can be shown independently
+of the base proposal: with `0`, all scopes share the SAPI's arrays (and the session, see below).
 
-## Build from source
+### Session
+
+When ext/session is loaded (it is an optional dependency), its request state follows the scope too:
+
+- Swapped at each scope change: `$_SESSION`, the scope's own like the other superglobals (a new scope has none, and
+  it keeps its array after `session_write_close()`, `session_abort()` or `session_destroy()`, as in a request), the session id,
+  status, the save handler module and its data (`mod`, `mod_data`), user save handlers
+  (`session_set_save_handler()`: the handler callables, class name, open/implemented flags), the serialized original
+  data (`session_vars`), `send_cookie`, `define_sid`, `in_save_handler`, `set_handler` and the "started at" file and
+  line. These are the `PS()` globals ext/session's RINIT and RSHUTDOWN reset; phasync's `sapi()` swaps the same set.
+- Not swapped: the session's settings. The `session.*` ini entries, and `session_name()`, `session_save_path()`,
+  `session_set_cookie_params()` and `session_cache_limiter()`/`session_cache_expire()` that write them, stay
+  request-wide, as `ini_set()` does. A started session can't have them changed (ext/session refuses while it is
+  active), but a scope without an active session can change them for the whole request, so a started session that
+  reads them again (`session_regenerate_id()`, the getters) sees the request's current values.
+- A new scope has no session (`PHP_SESSION_NONE`) and the save handler of the current `session.save_handler` setting
+  (not a handler the creator set with `session_set_save_handler()`).
+- `session_start()` inside a scope starts that scope's session; all its fibers and generators share it.
+- A scope destroyed with its session active writes and closes it, as request end does. This happens in the
+  destructor phase, so a user save handler's `write()` and `close()` run as a destructor would: when the last
+  reference goes, before `gc_collect_cycles()` frees a cycle the scope is in, or at request shutdown for scopes
+  still alive, before ext/session's own shutdown handles the root's. An exception from the handler propagates as one
+  from a destructor. `Scope` reports its superglobals, `$_SESSION` and save handler to the cycle collector.
+
+- **A locking session is open in one scope of a process at a time.** The files handler holds an `flock()` on the
+  session file while the session is open, and memcached and redis lock too when their session locking is on. If two
+  scopes in one process opened the same session id at once (a browser's parallel requests do), the second
+  `session_start()` would wait for a lock only the first scope can release, while that scope can't run. Instead,
+  `session_start()` throws a `RuntimeException` when the session id is open in another scope of the process and the
+  save handler locks; the message does not contain the id. A user handler built on `SessionHandler` locks when the
+  handler it wraps does; other user handlers are taken not to lock, and behave as under php-fpm. A lock held by
+  another process or thread is waited for as before. `read_and_close` does not avoid the error while the other scope
+  holds the session, because reading takes the lock; it is not applied implicitly. The application or its runtime
+  decides what to do, for example retry after the other scope closes the session.
+
+`scope.session` (default `1`, `PHP_INI_SYSTEM`) turns only this off; it is also off when `scope.superglobals=0`.
+
+## Default locale and timezone (secondary vote B)
+
+`date_default_timezone_get()/set()` (ext/date) and `Locale::getDefault()/setDefault()` (ext/intl, only when intl is
+loaded) follow the scope with the same rules as the superglobals: the root scope's values are today's (from ini and
+the SAPI), a new scope starts with the ini values (`date.timezone`, or its fallback when unset; `intl.default_locale`,
+or ICU's default at request start when unset), not with its creator's, a change
+inside a scope affects only that scope, and code outside any scope sees no change. Fibers and generators of a scope
+share its values.
+
+How it is done, and what a switch costs:
+
+- **Timezone**: the string `date_default_timezone_set()` writes (ext/date's `timezone` global, `NULL` meaning "use
+  the `date.timezone` ini") is swapped as a pointer. ext/date does not export its globals, but `php_date.h` has the
+  struct and the module entry carries its address, found with `zend_hash_str_find_ptr(&module_registry, "date")`
+  at startup. Each scope owns a private copy, because `date_default_timezone_set()` frees
+  the old string. A switch is one pointer swap; no allocation.
+- **Locale**: ext/intl keeps no state of its own: `Locale::setDefault()` writes the `intl.default_locale` ini entry
+  and `Locale::getDefault()` reads it. The extension holds a reference to the outgoing scope's value and, when the
+  incoming scope's value differs, writes the entry exactly as `Locale::setDefault()` does (`zend_alter_ini_entry`).
+  intl's globals (and headers) are not reachable from another extension, and going through the ini entry also keeps
+  the engine's ini restore at request end correct. When two scopes have the same locale a switch is a string
+  comparison; when they differ it allocates the new ini string (the one cost above two words).
+- **The `date.timezone` and `intl.default_locale` ini entries** are scope state too: `ini_set()`, `ini_restore()`
+  and `ini_get()` of them act on the current scope only, so nothing another scope does changes a scope's timezone or
+  locale. A new scope starts with the values the request started with. Inside a scope they behave as in a request:
+  a timezone set with `date_default_timezone_set()` wins over the ini. ext/date keeps the ini value apart from its
+  `timezone` global, so it is swapped like the locale's ini entry, when two scopes' values differ. ext/intl has only
+  the ini entry: `Locale::setDefault()` is `ini_set('intl.default_locale')`, so the two cannot be told apart. Other
+  ini entries stay request-wide.
+
+`scope.locale_timezone` (default `1`, `PHP_INI_SYSTEM`) turns this off independently of `scope.superglobals`:
+with `0`, all scopes share one timezone and one locale.
+
+## bind()
+
+`$scope->bind($closure)` returns a new closure that runs `$closure` with `$scope` current, exactly as `run()` would,
+whoever calls it and from whichever scope: the previous scope is restored when it returns or throws, and calls nest.
+Generators created and fibers started inside such a call belong to `$scope`, so `new Fiber($scope->bind($fn))` is a
+fiber that runs in `$scope` whoever starts it. `$closure` itself is unchanged and still runs in
+its caller's scope. Binding a closure that `bind()` returned replaces its scope rather than nesting:
+`$a->bind($b->bind($fn))` runs `$fn` in `$a`.
+
+The returned closure is a native wrapper that uses `$closure`'s own parameter info, so it keeps its signature
+(by-reference parameters, defaults, variadics, return type, named arguments) and its `$this` and class scope; it is not
+a variadic `fn(...$a) => $scope->run($closure, ...$a)`, which would lose by-reference parameters. Reflection reports
+it as an internal function with `$closure`'s parameters; default values of its parameters are not visible to
+Reflection, and it does not return by reference.
+
+## Per-scope state (prototype)
+
+A follow-up to the RFC plans an internal API with two layers, so that extensions can give implicit state one
+copy per scope without changing anything for code outside scopes. This extension implements both,
+each with one user that is off by default.
+
+**Slots** are for new code: an extension allocates a slot at startup, and `scope_slot()` returns
+the current scope's copy of its state, created on first use. Outside any scope it returns the copy
+of the root scope, so extension code never handles a missing scope; `Scope::getRootScope()` is
+that root scope's object, and `getRootScope()->run()` makes the root's state current. A change of scope updates a
+pointer. The demonstration user is a per-scope counter:
+
+```ini
+scope.slot_demo = 1    ; adds scope_demo_counter(): int
+```
+
+**Swapped globals** are a bridge for state that stays in an extension's globals: the globals always
+hold the current scope's copy, and are swapped when execution moves between scopes, so code that
+reads them directly keeps working. The demonstration user is `json_last_error()`:
+
+```ini
+scope.isolate_json_errors = 1
+```
+
+With it, `json_last_error()` and `json_last_error_msg()` are per scope: a new scope starts with no
+error, the fibers of one scope share it, and requests no longer see each other's last error. Code
+outside any scope sees the global, as without the extension. This prototype is built for NTS only; on ZTS builds the setting has no effect. Swapping costs roughly 25–55 ns per
+switch between fibers of different scopes; switches within one scope cost a pointer comparison.
+
+## Event loops: `Scope::__run_without()` (not part of the RFC)
+
+```php
+public static function Scope::__run_without(callable $callback, mixed ...$args): mixed;
+```
+
+An event loop resumes a fiber of one request, gets control back, and resumes the next: every round trip switches
+the state of the loop's scope in and out. A loop that runs in a scope of its own can skip that. While `$callback`
+runs, switching to the calling scope does not apply its superglobals, session, locale and timezone: the state of the
+scope that ran before it stays live. Loop → fiber in A → loop → fiber in A then switches no state, and loop → A →
+loop → B switches once instead of twice. `Scope::getCurrent()` still returns the loop's scope, and fibers and
+generators keep theirs; only the state is not applied. When `$callback` returns or throws, the loop's state is
+applied again. A scope whose state is live when it is destroyed gives it back first.
+
+```php
+$loopScope = new Scope();
+$loopScope->run(fn() => Scope::__run_without(fn() => $loop->run()));
+```
+
+The cost is a rule for the loop: code running in its scope sees, and writes to, whichever scope's state is live. Timer
+and stream callbacks that run in the loop's own frame must not use the superglobals, the session or the default
+timezone. It throws from the root scope (code outside any scope must keep its own state) and when it is already
+running. The engine implementation proposed by the RFC switches scopes with a few pointer stores, so this has no
+counterpart there. Measured with a loop resuming fibers that each run in a scope (PHP 8.5, `php -n`):
+
+| | Loop in its own scope | With `__run_without()` |
+|---|---|---|
+| Fibers of one scope | ~40 ns per switch | ~0 ns |
+| Fibers of two scopes, alternating | ~44 ns per switch | ~14 ns |
+
+## Build
 
 ```sh
 phpize
-./configure --enable-phasync
+./configure --enable-scope
 make
 make test
-# load per-run in CLI:  php -d extension=modules/phasync.so your-app.php
+php -d extension=modules/scope.so your-script.php
 ```
 
-It builds for PHP 8.3 to 8.6, NTS and ZTS, on Linux and macOS, as a shared extension or built into PHP
-(`ext/phasync`, which needs ext/session too). Under ZTS it runs one PHP thread per process (the CLI, Docker's
-ZTS images); several PHP threads in one process (FrankenPHP, ext/parallel) are untested. `phasync_arginfo.h` is maintained by hand
-(`Makefile.frag` keeps make from regenerating it): never regenerate it with `gen_stub`.
+## Cost
 
-## API
+An extension can't add fields to the engine's fiber and generator objects, so this one keeps each
+started fiber's and each generator's scope in a `WeakMap`. It follows fiber switches with the engine's fiber
+observer. For generators it compiles scope switches into generator bodies only (a `zend_extension`
+op_array handler, registered by the extension itself): the body switches to the generator's scope
+when it starts, after each `yield` and at each `catch` and `finally`, and back to the resumer's scope
+before each `yield`, `yield from` and `return`. An exception escaping the body is handled where the
+generator is resumed (the `Generator` methods, its iterator for `foreach`, its destructor). Every other
+function compiles exactly as without the extension, and there is no function call observer, so ordinary
+calls cost nothing extra and the JIT stays on. Measured on PHP 8.5 (x86-64, `php -n`):
 
-```php
-namespace phasync\ext;
+| | Without | With |
+|---|---|---|
+| Function call | ~25 ns | ~25 ns |
+| Generator step (`valid()`, `current()`, `next()`) | ~67 ns | ~98 ns |
+| Generator step (`foreach`) | ~37 ns | ~70 ns |
+| Fiber resume and suspend | ~108 ns | ~163 ns |
 
-final class Suspension extends \Exception {
-    public static function manage(\Fiber $fiber): \Fiber;      // opt a fiber in; returns it
-    public static function poll(array $suspensions, float $seconds): array;   // the ready ones, keys kept
-    public static function readable(mixed $stream, ?float $timeout = null): bool;   // false: timed out
-    public static function writable(mixed $stream, ?float $timeout = null): bool;
-    public static function suspend(): void;                    // a blocking point for PHP code: ready at once
-    public static function setPreemptInterval(?float $seconds): void;
-    public function getScope(): \Scope;                        // the Scope current at the blocking call
-    public function isReady(): bool;
-    public function resume(): mixed;                           // as Fiber::resume()
-    public function throw(\Throwable $exception): mixed;       // cancel the blocking call
-}
-```
+An implementation in the engine stores the scope in the fiber or generator itself, which makes
+switching it a pointer assignment.
 
-```php
-namespace phasync;
-
-#[\Attribute(\Attribute::TARGET_FUNCTION | \Attribute::TARGET_METHOD)]
-final class Uninterruptible {}
-```
-
-**Waiting.** A loop runs its coroutines as managed fibers:
-
-```php
-use phasync\ext\Suspension;
-
-$fiber = Suspension::manage(new Fiber($task));
-try {
-    $fiber->start();
-} catch (Suspension $s) {
-    $pending[] = [$fiber, $s];       // the fiber is suspended in a blocking call
-}
-// later: wait for any of them, then resume the ready ones
-foreach (Suspension::poll(array_column($pending, 1), $untilNextTimer) as $k => $s) {
-    unset($pending[$k]);
-    try { $s->resume(); } catch (Suspension $next) { $pending[] = [$fiber, $next]; }
-}
-```
-
-`poll()` is the loop's one blocking call: it replaces the loop's
-`stream_select()` and idle `usleep()`. It waits up to `$seconds` (0: don't wait;
-negative: no limit) until one of the given Suspensions is ready, in one
-`epoll_wait()`, costing work per ready event, never a scan of everything
-registered. With none given it just waits (a loop sleeping until its next timer).
-A signal ends the wait early once its handler has run, as with `stream_select()`,
-so `poll()` may return fewer than asked for, or none: a loop polls again.
-`resume()` on a Suspension that isn't ready, or was resumed already, throws a
-`LogicException`. Outside a managed fiber every call behaves natively and no
-Suspension is thrown. `poll()` called in a managed fiber is a blocking call like
-any other, so a loop can run inside another loop's fiber.
-
-A managed fiber may run fibers of its own (a library's, Drupal's renderer): a
-blocking call in one of those suspends the nearest managed fiber, and the inner
-fiber stays where it is meanwhile (it looks running; its `resume()` throws
-`FiberError`). Resuming the managed fiber continues it.
-
-A stream keeps its epoll registration, level-triggered and left armed after a
-wait, one per direction: in request/response I/O nothing arrives while the
-coroutine is busy, so a wait costs no syscall besides the batched
-`epoll_wait()`. An event that finds nobody waiting disarms its direction then and
-there, so unread data with nobody waiting costs one wake-up, never a busy loop.
-`Suspension::readable()`/`writable()` on a regular file (always ready, and
-refused by epoll) return at the loop's next `poll()`. Worker threads never call
-PHP: the thread-pool work of hooked operations (file operations, DNS) queues its
-Suspension and writes to an eventfd in the epoll set, which `poll()` drains.
-
-A registration lives as long as its stream and is removed in the stream's close
-op. A coroutine suspended in an operation on a stream (`fread()`,
-`stream_socket_accept()`, `flock()`, a mysqli query, a read on the thread pool
-...) that another coroutine closes has that operation fail as on a closed
-descriptor (EBADF); the close waits in its coroutine until the operation has let
-go of the stream. Closing it outside a coroutine meanwhile is a fatal error.
-`socket_close()` likewise wakes a coroutine waiting on the `Socket`.
-
-A close *begun* in a coroutine that is already being destroyed (its `finally`
-blocks, PHP resuming it once to unwind it) cannot wait this way — it cannot
-suspend. `fclose()`, the resource destructor, and `proc_close()`/`pclose()` of a
-pipe handle this by waking the others and leaving the stream open under its last
-remaining reference instead, which closes it for real once that reference goes;
-no fatal error. `mysqli::close()` has no such adapter — mysqlnd frees its own
-connection structures outside the streams API once its socket stream closes, so
-a coroutine still inside a query on that connection has those structures freed
-under it; this one case stays a fatal error, deliberately, rather than risk the
-memory corruption a use-after-free there would be.
-
-**Timeouts are PHP's, cancellation is the loop's.** When PHP's own call has a
-timeout (a socket's `stream_set_timeout()` or `default_socket_timeout`, counted
-per low-level wait as PHP counts it), its Suspension becomes ready when the time
-runs out, and the call finishes exactly as native PHP does on a timeout — partial
-data or `false`, `stream_get_meta_data()['timed_out']`, the notice for a
-timed-out send. Where PHP would wait forever (pipes, files, FIFOs, pool
-operations) so does the Suspension. `throw()` cancels: the exception propagates
-out of the blocking call, after the extension has disarmed the wait, ready or
-not.
-
-**Suspensions are pooled.** The extension reuses one whose wait is over once
-nothing else holds it (WeakMap entries and WeakReferences to it are cleared then),
-and never buffers them as GC roots: a blocking call allocates nothing in the
-steady state. A loop that drops a pending Suspension drops its fiber with it.
-
-**The extension's safety doesn't depend on PHP code**, neither the application's
-nor the loop's. Each coroutine has a ledger, in C, of what the extension holds
-for it while it waits: its registration and Suspension, its place among a
-stream's operations in flight, a pool operation, a closer's wait. The code after
-the suspension settles it; if the fiber never gets back there, its destroy
-observer does, and request shutdown settles what a fatal error left. A pool
-operation owns its buffer and a duplicate of its descriptor, so a coroutine
-destroyed meanwhile leaves it to its thread, which frees it. A coroutine closing
-a stream others are inside an operation on waits for them, and is kept alive
-meanwhile. A coroutine destroyed while it waits thus ends its operation safely;
-what the operation returns is moot, since the fiber is unwinding. In its
-`finally` blocks a wait fails with the `FiberError` PHP throws for
-`Fiber::suspend()` there; pool operations run inline.
-
-Descriptor-backed streams are **wrapped as soon as they are created**: sockets
-from the tcp/unix/ssl transports (`stream_socket_client/server`, `fsockopen`),
-`stream_socket_pair()`, `proc_open()` and `popen()` pipes, `fopen()` of regular files/FIFOs, and
-the fd-backed `php://` streams (`php://stdin|stdout|stderr`, `php://fd/N`). Streams
-that predate the hooks are swept up too — fds inherited across `ensure_loaded()`'s
-re-exec are wrapped at request start, and the `STDIN`/`STDOUT`/`STDERR` constants
-(which the CLI materialises lazily) at the first `Suspension::manage()`. A wrapped
-stream is **indistinguishable from a raw one outside a managed fiber**: it blocks,
-returns `EAGAIN`, and honours `stream_set_blocking()` exactly as an unwrapped
-stream would. Only in a managed fiber, and only for a stream left in blocking
-mode, does a would-block suspend the coroutine instead of blocking the process.
-
-One coroutine at a time may wait on a stream in each direction: a second waiter
-gets a `LogicException`, as with phasync's own pollers.
-
-A minimal loop on this contract is in [`tests/loop.inc`](tests/loop.inc).
-
-### Memcached
-
-libmemcached does all its I/O on non-blocking sockets and waits in two places only:
-`poll()` and, for a host name, `getaddrinfo()`. At startup, if `libmemcached.so` is
-loaded, the extension points its own GOT entries for those two calls (Linux, x86_64
-and aarch64) at replacements: in a managed fiber the replacement
-suspends the coroutine until a descriptor is ready (a poll over several servers, as
-`getMulti()` makes, is one wait) or the timeout is up, and `getaddrinfo()` runs on
-the thread pool; anywhere else they are the libc calls. Nothing else changes, so
-every method and the session handler behave as without the extension, and the
-`OPT_POLL_TIMEOUT`, `OPT_CONNECT_TIMEOUT` and the other `OPT_*` settings, the result
-codes and the messages are libmemcached's. A cancellation fails the call in
-progress (`false`, with the loop's exception pending, which propagates).
-
-The result code and message belong to the object, so read them before the
-coroutine yields to another.
-
-The wait for a locked session (`memcached.sess_locking`, `memcached.sess_lock_wait_*`;
-phpredis' `redis.session.locking_enabled` likewise) is a `usleep()` retry loop in the
-extension's C code. The extension points php-memcached's and phpredis' own `usleep()`
-and `nanosleep()` at a sleep of the coroutine, so the request holding the lock, often
-another coroutine of the same worker, runs meanwhile.
-
-One limitation of the `memcached` session handler is not covered by the one-call
-rule below, and cannot be from the extension (a fix belongs in php-memcached):
-`memcached.sess_persistent=1` (off by default) makes the handler share one
-persistent libmemcached handle without going through a `Memcached` method, so
-concurrent coroutines can drive it at the same time and interleave on its socket.
-`Suspension::manage()` refuses to run at all (a `LogicException`) while this is
-combined with `session.save_handler=memcached`, rather than let it happen silently:
-set `memcached.sess_persistent=0`, or use another session handler.
-
-### PostgreSQL
-
-libpq waits for its socket in `poll()` and resolves host names with
-`getaddrinfo()`, both through `libpq.so`'s GOT, which the extension points at the
-same replacements as for libmemcached. Connecting, the TLS handshake, queries,
-`pg_sleep()` and `connect_timeout` all wait through the coroutine; results, errors
-and notices are libpq's. Linux only; on macOS libpq still blocks the process.
-
-### SQLite
-
-At startup the extension registers a VFS wrapping SQLite's `unix` VFS as the
-default. In a coroutine, the busy timeout's retries (`SQLite3::busyTimeout()`,
-PDO's `ATTR_TIMEOUT`) sleep through the loop, so two connections to one database
-wait for each other's locks without blocking the process; `fsync` runs on the
-thread pool, and reads and writes too for a database on a network or FUSE mount
-(the `phasync.fs_offload` rules). Locking, shared memory and mmap stay the `unix`
-VFS's own. A connection opened with an explicit VFS keeps it.
-
-### One call at a time per connection
-
-A connection serves one call at a time: a second command written while the first
-waits for its reply would interleave on its socket. So in a managed fiber a
-coroutine entering a connection while another coroutine is in a call on it gets a
-`LogicException`: "Concurrent operations on the same resource are not supported".
-Nothing waits, and the first call finishes undisturbed. This covers every `PDO`
-driver (and its statements), `mysqli` (its statements and results; a `MYSQLI_ASYNC`
-query keeps the connection busy until it is reaped), a PostgreSQL connection (a
-`PgSql\Connection`, its results and large objects, or the default link), `SQLite3`
-(its statements and results), `Memcached` and phpredis's `Redis`. Objects sharing
-one connection count as one. Calls made from the callbacks of a call on the same
-connection nest. For `pg_*()` and `SQLite3` the check reads those extensions'
-internals at layouts known for PHP 8.3-8.6; on another version it is off (stock
-behaviour, waits still cooperative), and `phpinfo()` says so.
-
-A stream has one reader at a time the same way: a coroutine reading a stream
-(`fread()`, `fgets()`, `stream_get_contents()`, ...) while another coroutine is
-suspended reading it gets the same `LogicException`, as a second
-`Suspension::readable()` waiter does. Writes are not refused: writers wait their turn.
-
-### Persistent connections are refused
-
-PHP keeps persistent connections for the whole process, keyed by their parameters,
-so two concurrent requests could get the same database session, and one's
-transaction or rollback would act on the other's. Asking for one throws a
-`LogicException` instead of connecting: `PDO::ATTR_PERSISTENT`, `pg_pconnect()`, a
-mysqli host starting with `p:`, `pfsockopen()`, `stream_socket_client()` with
-`STREAM_CLIENT_PERSISTENT`, `new Memcached($persistent_id)`, and phpredis's
-`pconnect()`/`popen()`. Use a non-persistent connection, or a pool. A process that
-serves one request at a time can set `phasync.allow_persistent=1` (`PHP_INI_SYSTEM`,
-default `0`) to get PHP's behaviour back.
-
-### Filesystem and DNS (thread pool)
-
-Regular files and DNS lookups cannot be made non-blocking with readiness polling
-(a disk fd is always "ready"; `getaddrinfo()` blocks). Like libuv/Node, these are
-offloaded to a small worker thread pool: the worker runs only the raw syscall
-(never the Zend engine, so it is safe in a non-ZTS build) and queues the waiting
-coroutine's Suspension for `poll()` to find ready. Workers are pooled;
-the pool size is the `phasync.thread_pool_size` INI (default 8; idle workers cost
-only a lazily-paged stack, so a larger pool is cheap).
-
-Filesystem metadata calls (`stat()`, `file_exists()`, `scandir()`, `unlink()`, …)
-take about a microsecond on a local disk, and a pool round trip would make them
-slower (tens of µs), which hurts code that makes thousands of them, like an
-autoloader. So by default only paths on network or FUSE mounts (NFS, SMB/CIFS, 9p,
-CephFS, virtiofs, sshfs and other `fuse.*` …, read from `/proc/self/mountinfo`) go
-through the pool, where a call can stall for a network round trip or longer. The
-`phasync.fs_offload` INI changes that: `network` (default), `all` (also for slow
-local disks), or `none`. The mount table is checked for changes at most once a
-second, so a new mount counts within a second and no filesystem call pays a
-syscall for the check. Offloaded read-only calls stat or read the path on the
-pool, warming the kernel's caches, and then run the original function, so
-results, PHP's stat cache and warnings are exactly native.
-`unlink()`/`rename()`/`mkdir()`/`rmdir()` run on the pool; if one fails, the
-original function runs and reports the error with its usual warning.
-
-Reads of regular files follow the same policy by the file's device, and on a
-local disk they ask the kernel first: `preadv2()` with `RWF_NOWAIT` (Linux 4.14)
-reads what is in the page cache, inline in one syscall, and says `EAGAIN` when it
-would wait for the disk; only then does the read (or the rest of a partly cached
-one) go to the pool. A cold read on a spinning disk then parks one coroutine for
-the seek instead of stalling the worker. Some filesystems refuse `RWF_NOWAIT`,
-ZFS among them (its ARC is not the page cache): their files read inline, as
-natively, and the refusal is remembered per mount, so no read repeats it. Writes
-stay inline on a local disk; a buffered write waits for the disk only under
-writeback pressure.
-
-`phasync.fs_offload_types` (comma-separated, default empty) lists filesystem types
-whose regular-file reads and writes always go to the pool, as on a network mount:
-`phasync.fs_offload_types=zfs` for ZFS on spinning disks. A cached read then costs
-a pool round trip (tens of µs); metadata calls stay inline, since an autoloader
-makes thousands and the kernel keeps them cached. It takes types rather than paths
-because one type covers every mount of it (ZFS mounts each dataset on its own).
-
-Named pipes (FIFOs) are the case cooperative scheduling *cannot* solve at all:
-`open()` blocks in the kernel until the other end is opened, before any fd exists
-to poll — so a single-threaded scheduler deadlocks unconditionally. Each FIFO
-`open()` therefore runs on its own dedicated thread, letting a reader and a writer
-coroutine rendezvous concurrently. After the open, a FIFO honours `O_NONBLOCK`, so
-its reads/writes use the ordinary readiness path. If phasync times out or cancels
-the coroutine, the extension `pthread_cancel`s the thread stuck in `open()`
-(cancellation is scoped to that one syscall) and reaps it, so nothing leaks.
-
-### Scope
-
-`\Scope` (the Scope RFC) identifies one logical operation. `$scope->run($callable, ...$args)` runs a
-callable in the scope; `Scope::getCurrent()` and `Scope::getRootScope()` return the current and the
-root scope. A `Fiber` runs in the scope that is current when it is started (`start()`), and a
-`Generator` in the one current when it is created (`Generator::getScope()`); their code runs in it
-wherever it is resumed from.
-
-`Scope` itself is [fiber-interop/ext-scope](https://github.com/fiber-interop/ext-scope), bundled as is
-inside `phasync.so`. If a standalone `scope` extension is already loaded, or a future PHP already has
-a core `Scope` class, phasync yields to it instead of activating its own copy; `phpinfo()` says which
-("bundled ext-scope", "provided by the scope extension", or "provided by PHP"). Nothing else in phasync
-depends on which one is active.
-
-### Preemption: `Suspension::setPreemptInterval()`
-
-`Suspension::setPreemptInterval($seconds)` suspends a managed fiber that has run
-`$seconds` (wall clock) without suspending, between iterations of whatever PHP
-loop it is running, with a Suspension that is ready at once: the loop gets
-control back, runs its other coroutines, and resumes it, and the PHP loop goes on.
-`null` stops it.
-
-Preemption happens only between loop iterations, and not where the callback of
-a C function or the engine may not suspend (`usort()` and kin, error and output
-handlers, autoloaders, magic property methods, serialization hooks,
-`preg_replace_callback()`, stream wrappers beyond plain I/O ...; the full list, with the reason for each, is in [docs/c-to-php-suspension.md](docs/c-to-php-suspension.md)), in
-destructors, in exception handlers and shutdown functions, or in
-`#[\phasync\Uninterruptible]` functions and what they call. The stack is checked down to the fiber's first
-frame.
-
-- Every backward jump (a loop's back-edge, a `foreach` `continue`, a backward
-  `goto`) is compiled with a checkpoint before it:
-  `if (\phasync\ext\__PREEMPT_DUE) \phasync\ext\checkpoint();`. Both are
-  internal: the constant is a flag the extension flips (read-only to PHP code,
-  not for use), and the function is in no function table on PHP 8.4+ (a
-  frameless call; on 8.3 `function_exists()` sees it). The constant is
-  registered per request, so opcache never folds it, and both JITs compile its
-  read into loads and a compare, without a call; the call runs only when due
-  and shows in no backtrace. A timer thread, not a signal, raises the flag, so
-  no syscall fails with `EINTR` and the engine's interrupts are not used. The
-  same in the interpreter and both JIT modes. A backward `goto` counts as a loop:
-  the attribute is the way to make such code uninterruptible. Code without a loop
-  (straight-line code, recursion) is never interrupted, nor is code the engine
-  compiles without running extensions' compile hooks (`php -r`). A long C call
-  delays it until it returns.
-- `#[\phasync\Uninterruptible]` is not mutual exclusion: such a function can
-  still suspend (on I/O, say), and other coroutines run, and are preempted,
-  meanwhile.
-- It is skipped where a fiber can't switch (pcntl signal handlers, a fiber being
-  destroyed); the next interval gets it.
-- The loop may `throw()` into a preempted fiber like into any other: the
-  exception surfaces at the interrupted point.
-- With no interval set there is no thread, and checkpoints only load the flag.
-  Other interrupt users (`pcntl_async_signals()`, `max_execution_time`) keep
-  working.
-- It is per process (per thread on ZTS builds). A `fork()`ed child keeps the
-  interval and gets a timer thread of its own.
-
-A checkpoint the stack rules reject lowers the flag; the thread raises it again
-0.25 ms later.
-
-## Status
-
-Sockets, TLS, pipes, processes, the sleep functions, DNS, files and filesystem
-calls, flock and stdio are implemented and tested. Known TLS limitations:
-read/write intent is approximated (TLS renegotiation wanting the opposite
-direction could stall — the `stream_socket_get_crypto_status()` API on 8.5+ would
-resolve it), and the TCP connect and DNS lookup inside a `tls://` connect still
-run synchronously (ext/openssl calls the socket layer directly there); the
-handshake itself cooperates.
-
-Linux (epoll, eventfd) and macOS (kqueue); POSIX threads.
-
-The request side of a web server written in PHP (`sapi()`, `run_next()`, `include_global()`, the memo, the stat cache, the GC grace) lives in [ext-swerve](https://github.com/phasync/ext-swerve), which loads after this extension. Up to 2.0.x it was part of this extension; 2.1.0 moved it out.
+On PHP 8.2, a cycle that runs through a scope's `WeakMap` state back to a fiber of that scope isn't
+collected: the cycle collector learned to see through `WeakMap` entries in PHP 8.3.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT

@@ -1,28 +1,36 @@
 {
-    "name": "phasync/ext-phasync",
-    "description": "PHP extension that makes blocking I/O (PDO, mysqli, curl, streams, sleep) wait cooperatively in fibers an event loop manages (phasync\\ext\\Suspension), with preemption and a bundled Scope.",
-    "homepage": "https://phasync.github.io/phasync/manual/blocking-calls-and-the-extension/ext-phasync/",
+    "name": "fiber-interop/ext-scope",
+    "description": "The Scope class from the PHP RFC \"Scope\", as a PHP extension (PHP 8.2+).",
     "type": "php-ext",
     "license": "MIT",
-    "keywords": ["phasync", "fiber", "async", "coroutine", "epoll", "extension"],
     "authors": [
         {
             "name": "Frode Børli",
             "email": "frode@ennerd.com"
         }
     ],
-    "support": {
-        "docs": "https://phasync.github.io/phasync/manual/blocking-calls-and-the-extension/ext-phasync/",
-        "issues": "https://github.com/phasync/ext-phasync/issues",
-        "source": "https://github.com/phasync/ext-phasync"
-    },
     "require": {
-        "php": ">=8.3"
+        "php": ">=8.2"
     },
     "php-ext": {
-        "extension-name": "phasync",
-        "os-families": ["linux", "darwin"],
-        "download-url-method": ["pre-packaged-binary", "composer-default"],
-        "configure-options": []
-    }
+        "extension-name": "scope",
+        "priority": 80,
+        "support-zts": true,
+        "support-nts": true,
+        "configure-options": [],
+        "download-url-method": [
+            "composer-default"
+        ],
+        "os-families-exclude": [
+            "windows"
+        ]
+    },
+    "keywords": [
+        "scope",
+        "fiber",
+        "async",
+        "extension",
+        "php-ext"
+    ],
+    "homepage": "https://wiki.php.net/rfc/scope"
 }
