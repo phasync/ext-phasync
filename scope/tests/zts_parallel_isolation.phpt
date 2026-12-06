@@ -26,7 +26,7 @@ $work = function (int $t): string {
             date_default_timezone_set($n === "a" ? "Europe/Oslo" : "Asia/Tokyo");
             if (extension_loaded("intl")) Locale::setDefault($n === "a" ? "nb_NO" : "ja_JP");
             if (extension_loaded("session")) {
-                session_id("scopezts" . getmypid() . "t{$t}{$n}");
+                session_id("scopeztsiso" . getmypid() . "t{$t}{$n}");
                 session_start();
                 $_SESSION["who"] = "$t$n";
             }
@@ -70,7 +70,7 @@ echo implode("\n", $results), "\n";
 echo "main: ", json_encode($_GET), " ", date_default_timezone_get(), "\n";
 --CLEAN--
 <?php
-foreach (glob(sys_get_temp_dir() . "/sess_scopezts*") as $f) @unlink($f);
+foreach (glob(sys_get_temp_dir() . "/sess_scopeztsiso*") as $f) @unlink($f);
 --EXPECTF--
 1: 1a/Europe/Oslo/%s/1a 1b/Asia/Tokyo/%s/1b bad=0 root=[]/UTC/-
 2: 2a/Europe/Oslo/%s/2a 2b/Asia/Tokyo/%s/2b bad=0 root=[]/UTC/-
