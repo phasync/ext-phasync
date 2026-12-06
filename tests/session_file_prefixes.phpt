@@ -23,7 +23,7 @@ foreach ($globs as $test => $prefixes) {
         }
     }
 }
-echo array_sum(array_map('count', $globs)) > 5 ? "globs found\n" : "too few globs found\n";
+echo array_sum(array_map("count", $globs)) > 0 ? "globs found\n" : "no globs found: the pattern no longer matches the tests\n";   // ext-phasync runs a subset of these tests
 echo $bad ? "$bad overlaps\n" : "no overlaps\n";
 --EXPECT--
 globs found
