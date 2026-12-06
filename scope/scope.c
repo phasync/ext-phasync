@@ -51,7 +51,7 @@
 ZEND_TSRMLS_CACHE_EXTERN()
 #endif
 
-#define PHP_SCOPE_VERSION "0.6.1"
+#define PHP_SCOPE_VERSION "0.6.2"
 
 #define SCOPE_MEMBER  0
 #define SCOPE_CURRENT 1
