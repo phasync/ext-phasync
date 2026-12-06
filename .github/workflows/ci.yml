@@ -111,6 +111,8 @@ jobs:
             [ "$e" = opcache ] && TEST_PHP_ARGS="$TEST_PHP_ARGS -d zend_extension=$D/$e.so" || TEST_PHP_ARGS="$TEST_PHP_ARGS -d extension=$D/$e.so"
           done
           export TEST_PHP_ARGS; echo "$TEST_PHP_ARGS"
+          # run-tests.php only warns about a test path that does not exist, and passes
+          ls tests/*.phpt tests/swoole_coroutine_frame.phpt >/dev/null
           make test TESTS=tests/
           ./tools/run-scope-tests.sh --show-diff
 
