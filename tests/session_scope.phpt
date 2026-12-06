@@ -12,7 +12,7 @@ session.cache_limiter=
 --FILE--
 <?php
 $dir = sys_get_temp_dir();
-$p = "scope" . getmypid();
+$p = "scopebasic" . getmypid();
 foreach (["a", "b", "c"] as $x) @unlink("$dir/sess_$p$x");
 $a = new Scope(); $b = new Scope();
 $a->run(function () {
@@ -39,7 +39,7 @@ $c = new Scope();
 $c->run(function () { session_id($GLOBALS["p"] . "c"); session_start(); $_SESSION["c"] = 3; });
 --CLEAN--
 <?php
-foreach (glob(sys_get_temp_dir() . "/sess_scope*") as $f) @unlink($f);
+foreach (glob(sys_get_temp_dir() . "/sess_scopebasic*") as $f) @unlink($f);
 --EXPECTF--
 root: none
 B before: none null

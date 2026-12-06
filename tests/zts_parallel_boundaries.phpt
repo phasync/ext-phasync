@@ -61,7 +61,7 @@ echo "threads done: $sum\n";
 echo "main root unchanged: ", var_export(Scope::getRootScope() === $root, true), "\n";
 --CLEAN--
 <?php
-foreach (glob(sys_get_temp_dir() . "/sess_scopezts*") as $f) @unlink($f);
+foreach (glob(sys_get_temp_dir() . "/sess_scopeztsend*") as $f) @unlink($f);
 --EXPECTF--
 refused: %s
 root own same root
