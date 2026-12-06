@@ -756,6 +756,45 @@ static size_t scope_ps_used_size(void)
 	return end;
 }
 
+/* php_ps_globals as checked against php-src's release tags (tools/session-layout.sh): in every
+ * patch of a minor up to the one listed, the fields used here are where this build expects them;
+ * the size is that patch's. 64-bit layouts. */
+static const struct { int minor, patch; size_t size; } scope_ps_checked[] = {
+	{ 2, 36, 440 }, { 3, 37, 456 }, { 4, 28, 464 }, { 5, 13, 464 }, { 6, 0, 432 },
+};
+
+/* Why the running PHP's php_ps_globals can't be trusted to have this build's layout, or NULL.
+ * Patch releases have added fields (8.3.36, 8.4.24, 8.4.27), once in the middle (8.4.24's
+ * random_seeded, which landed in padding): a newer patch than checked is trusted only with the
+ * size of the newest checked, a struct that has not changed. Anything else turns per-scope
+ * sessions off, said at startup: a field read at the wrong offset corrupts the session. */
+static const char *scope_ps_layout_problem(const zend_module_entry *session)
+{
+	static char why[200];
+	const char *version = zend_get_module_version("standard");   /* the running PHP's */
+	int major = 0, minor = 0, patch = 0;
+
+	if (session->globals_size < scope_ps_used_size()) {
+		snprintf(why, sizeof why, "ext/session's globals are smaller (%zu bytes) than the fields used", session->globals_size);
+		return why;
+	}
+	if (version == NULL || sscanf(version, "%d.%d.%d", &major, &minor, &patch) != 3) {
+		return "the running PHP's version is unknown";
+	}
+	for (size_t i = 0; i < sizeof scope_ps_checked / sizeof scope_ps_checked[0]; i++) {
+		if (major == 8 && minor == scope_ps_checked[i].minor) {
+			if (patch <= scope_ps_checked[i].patch || session->globals_size == scope_ps_checked[i].size) {
+				return NULL;
+			}
+			snprintf(why, sizeof why, "PHP %s's session globals (%zu bytes) differ from 8.%d.%d's, the newest checked: update ext-scope",
+				version, session->globals_size, scope_ps_checked[i].minor, scope_ps_checked[i].patch);
+			return why;
+		}
+	}
+	snprintf(why, sizeof why, "PHP %s's session layout was not checked: update ext-scope", version);
+	return why;
+}
+
 /* A new scope's session state: none started, the save handler of the session.save_handler ini. */
 static scope_sess *scope_sess_new(void)
 {
@@ -2288,10 +2327,13 @@ static PHP_MINIT_FUNCTION(scope)
 	}
 	{
 		zend_module_entry *session = zend_hash_str_find_ptr(&module_registry, ZEND_STRL("session"));
-		/* At least the fields used here: patch releases append to php_ps_globals (8.3.36 did), and
-		 * this build's sizeof() is then larger than an older patch's. Requiring it equal turned
-		 * the per-scope session off, silently, on every patch older than the build's. */
-		if (session && session->globals_size >= scope_ps_used_size()) {
+		/* Not this build's sizeof(): patch releases add to php_ps_globals (8.3.36 did), and
+		 * requiring it equal turned per-scope sessions off on every patch older than the build's.
+		 * The layout check is scope_ps_layout_problem(). */
+		const char *why = session ? scope_ps_layout_problem(session) : NULL;
+		if (why) {
+			zend_error(E_CORE_WARNING, "scope: per-scope sessions are off: %s", why);
+		} else if (session) {
 			scope_session_module = session;
 #ifndef ZTS
 			scope_ps = session->globals_ptr;
