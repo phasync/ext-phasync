@@ -5,6 +5,27 @@ on:
   pull_request:
 
 jobs:
+  # One version: PHP_SCOPE_VERSION in scope.c (what phpversion('scope') reports) and package.xml agree,
+  # main is never behind the latest tag, and a tag vX.Y.Z is made only at a commit that says X.Y.Z
+  # (the v0.6.2 tag reported 0.6.1). Bump both, then tag.
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: scope.c, package.xml and the tags agree
+        run: |
+          v=$(sed -n 's/^#define PHP_SCOPE_VERSION "\(.*\)"/\1/p' scope.c)
+          p=$(sed -n '/<version>/,/<\/version>/s#.*<release>\(.*\)</release>.*#\1#p' package.xml)
+          echo "scope.c $v, package.xml $p"
+          test -n "$v" && test "$v" = "$p" || { echo "::error::PHP_SCOPE_VERSION ($v) and package.xml's release ($p) differ"; exit 1; }
+          case "$GITHUB_REF" in
+            refs/tags/v*) test "v$v" = "${GITHUB_REF#refs/tags/}" || { echo "::error::tag ${GITHUB_REF#refs/tags/} is at a commit whose version is $v"; exit 1; } ;;
+          esac
+          latest=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1)
+          php -r 'exit(version_compare($argv[1], ltrim($argv[2], "v"), ">=") ? 0 : 1);' "$v" "${latest:-v0}" || { echo "::error::$v is older than the latest tag $latest"; exit 1; }
+
   extension:
     name: Extension, PHP ${{ matrix.php }} ${{ matrix.ts }}
     runs-on: ubuntu-latest
